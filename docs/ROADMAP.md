@@ -62,8 +62,8 @@ Each pre-1.0 minor version is one playable, tested step:
 | Version | Scope | Done when |
 | --- | --- | --- |
 | **0.1** | Starter: one island, villagers gather and build, Bless and Spawn, pause/speed, versioned saves, Unity renders it. | Already in `main`. Last check: run it in the Unity 6.7 editor and confirm the plugin loads. |
-| **0.2** (now) | Phase 0, multiplayer foundations: players and an empty pantheon slot per god, stamped commands, `Session` owning the clock, validation in the sim, replays, `SIM_VERSION`, one overflow behaviour. | A Unity game saves a replay, and headless reproduces its final hash on Windows, macOS and Linux in CI. |
-| **0.3** | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
+| **0.2** (done) | Phase 0, multiplayer foundations: players and an empty pantheon slot per god, stamped commands, `Session` owning the clock, validation in the sim, replays, `SIM_VERSION`, one overflow behaviour. | A Unity game saves a replay, and headless reproduces its final hash on Windows, macOS and Linux in CI. |
+| **0.3** (now) | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
 | **0.4** | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). | Two tribes on one map, each following a different god, with ownership shown in Unity. |
 | **0.5** | Milestone 3a, tribe AI: tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
 | **0.6** | Milestone 3b, AI rival gods: AI gods issue the same `Command`s a human does. First real versus game: you against AI gods. Also an in-process lockstep test: two `Session`s fed the same inputs stay hash-identical. | You can play and finish a match against 3 or more AI gods. |
@@ -81,7 +81,7 @@ Each pre-1.0 minor version is one playable, tested step:
 | **0.2.3** | `Session` owns the clock (pause and speed) and the input queue, outside `World`; saves format 2. | Done |
 | **0.2.4** | `SIM_VERSION`, and one overflow behaviour: `overflow-checks = true` in release, so every build aborts on overflow. | Done |
 | **0.2.5** | Replay files, `theomachy-headless --record / --replay`, a checked-in golden replay played on Windows, macOS (Intel and Apple Silicon) and Linux in CI. Unity saves a replay with F6 and on quit. | Done (one PR, since the pieces depend on each other) |
-| **0.2.6** | Check in the Unity 6.7 editor: play a game, save a replay, and confirm headless reproduces its final hash. That meets the 0.2 "done when". | To do |
+| **0.2.6** | Check in the Unity 6.7 editor: play a game, save a replay, and confirm headless reproduces its final hash. That meets the 0.2 "done when". | Done (Dec 17 2026: a Unity replay reproduced its final hash in headless) |
 
 ### Design notes for 0.3 and 0.4
 
@@ -120,7 +120,7 @@ multiplayer betas can ship as 1.x versions before 2.0 if wanted.
 
 ## Phase 0: multiplayer foundations (do before Milestone 1)
 
-Status: built in 0.2.1 to 0.2.5; the Unity check is 0.2.6.
+Status: done in 0.2 (0.2.1 to 0.2.5 built it; 0.2.6 checked it in Unity).
 
 Small, mostly plumbing, and it touches every later milestone, so it goes first.
 
