@@ -13,9 +13,12 @@
 //! most one tribe per region, and a tribe's settlements are exactly the
 //! regions it owns.
 
-use crate::map::Map;
+use crate::map::{Map, Resource};
 use crate::region::RegionId;
-use crate::{PlayerId, SpeciesId, Stockpile};
+use crate::{
+    house_cost, PlayerId, SpeciesId, Stockpile, World, EXPAND_AT_PERCENT, HOUSE_CAPACITY, MIN_SETTLERS,
+    SETTLE_FOOD_COST, SETTLE_WHIM, TRIBE_THINK_INTERVAL,
+};
 use serde::{Deserialize, Serialize};
 
 /// Identifies a tribe: its index in `World::tribes`. Tribes are never
@@ -132,6 +135,163 @@ pub(crate) fn start_regions(map: &Map, count: usize) -> Vec<RegionId> {
         }
     }
     chosen
+}
+
+/// How crowded a region is for a species, in percent of what it tolerates:
+/// 100 means exactly at the species' [`crowd_tolerance`] (people per 100
+/// land tiles), 200 twice that.
+///
+/// [`crowd_tolerance`]: crate::SpeciesTraits::crowd_tolerance
+pub fn crowding_percent(residents: u32, land_tiles: u32, species: SpeciesId) -> u32 {
+    let tolerance = species.traits().crowd_tolerance.max(1) as u64;
+    let percent = residents as u64 * 100 * 100 / (land_tiles.max(1) as u64 * tolerance);
+    percent.min(u32::MAX as u64) as u32
+}
+
+impl World {
+    /// Every tribe takes stock and decides what to do, on its own. Tribes
+    /// take turns going first, so no seat always gets first pick of land.
+    pub(crate) fn tribes_decide(&mut self) {
+        let n = self.tribes.len();
+        if n == 0 {
+            return;
+        }
+        let first = (self.tick / TRIBE_THINK_INTERVAL % n as u64) as usize;
+        for k in 0..n {
+            self.tribe_decides(TribeId(((first + k) % n) as u32));
+        }
+    }
+
+    /// One tribe's turn: forget stale omens, let the land of a dead tribe go
+    /// wild, and maybe settle a neighbouring free region.
+    ///
+    /// A tribe settles when its most crowded settlement reaches
+    /// [`EXPAND_AT_PERCENT`] of what its species tolerates (less for a bold
+    /// tribe), when it is out of room and lacks the wood or stone to build,
+    /// or when it heeds an omen, and only if it can feed the journey. It picks the free neighbouring region richest in resources,
+    /// with some chance in it; a heeding tribe picks the one nearest the
+    /// omen. A third of the crowded settlement moves there.
+    fn tribe_decides(&mut self, id: TribeId) {
+        let ti = id.0 as usize;
+        let tick = self.tick;
+        let tribe = &mut self.tribes[ti];
+        if let Some(omen) = tribe.omen {
+            if tick > omen.until || tribe.owns(omen.region) {
+                tribe.omen = None;
+            }
+        }
+
+        let census = self.census();
+        if census.tribe_people[ti] == 0 {
+            // Nobody left: the tribe's land goes wild.
+            for s in std::mem::take(&mut self.tribes[ti].settlements) {
+                self.region_owner[s.region.0 as usize] = None;
+            }
+            return;
+        }
+
+        let tribe = &self.tribes[ti];
+        let land = |r: RegionId| self.map.regions[r.0 as usize].land_tiles;
+        let Some((from, crowding)) = tribe
+            .settlements
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                (
+                    s.region,
+                    crowding_percent(census.residents[s.region.0 as usize], land(s.region), tribe.species),
+                    i,
+                )
+            })
+            .max_by_key(|&(_, pct, i)| (pct, std::cmp::Reverse(i)))
+            .map(|(r, pct, _)| (r, pct))
+        else {
+            return;
+        };
+        let omen = tribe.omen.filter(|o| o.heeded);
+        let threshold = EXPAND_AT_PERCENT.saturating_sub(tribe.temperament.boldness as u32 / 2);
+        let s = tribe.stockpile;
+        // Out of room and unable to build: the tribe looks for land with
+        // what it lacks.
+        let people = census.tribe_people[ti];
+        let stuck = people + 2 >= tribe.housing && house_cost(s).is_none();
+        let movers = census.residents[from.0 as usize];
+        let settlers = (movers / 3).max(MIN_SETTLERS).min(movers.saturating_sub(1));
+        let wants_land = crowding >= threshold || stuck || omen.is_some();
+        if !wants_land || settlers < MIN_SETTLERS || s.food < SETTLE_FOOD_COST {
+            return;
+        }
+
+        // Free regions next to any of the tribe's own.
+        let mut candidates: Vec<RegionId> = tribe
+            .settlements
+            .iter()
+            .flat_map(|s| self.map.regions[s.region.0 as usize].neighbours.iter().copied())
+            .filter(|r| self.region_owner[r.0 as usize].is_none())
+            .collect();
+        candidates.sort();
+        candidates.dedup();
+        if candidates.is_empty() {
+            return;
+        }
+        // Resource tiles per region, by kind.
+        let mut riches = vec![[0u32; 3]; self.map.regions.len()];
+        for (tile, region) in self.map.tiles.iter().zip(&self.map.tile_region) {
+            if let (true, Some(resource)) =
+                (*region != RegionId::NONE && tile.amount > 0, tile.terrain.resource())
+            {
+                riches[region.0 as usize][resource as usize] += 1;
+            }
+        }
+        // Only stuck, not crowded or called: go only where the missing
+        // wood or stone is.
+        let missing = if s.wood >= s.stone { Resource::Stone } else { Resource::Wood };
+        let lacking = (stuck && crowding < threshold && omen.is_none()).then_some(missing);
+        let omen_at = omen.map(|o| self.map.regions[o.region.0 as usize].center);
+        let mut best: Option<(i64, u32, std::cmp::Reverse<RegionId>)> = None;
+        for r in candidates {
+            let region = &self.map.regions[r.0 as usize];
+            let rich = riches[r.0 as usize];
+            if lacking.is_some_and(|need| rich[need as usize] == 0) {
+                continue;
+            }
+            let nearness = omen_at.map_or(0, |(ox, oy)| {
+                let (dx, dy) = ((region.center.0 - ox) as i64, (region.center.1 - oy) as i64);
+                -(dx * dx + dy * dy)
+            });
+            let appeal =
+                (rich[0] + rich[1] + rich[2]) * 4 + region.land_tiles + self.rng.below(SETTLE_WHIM + 1);
+            let key = (nearness, appeal, std::cmp::Reverse(r));
+            if best.map_or(true, |k| key > k) {
+                best = Some(key);
+            }
+        }
+        let Some((_, _, std::cmp::Reverse(target))) = best else { return };
+        self.settle(id, from, target, settlers);
+    }
+
+    /// Founds a settlement in `target` and moves `settlers` people of the
+    /// `from` settlement there (the youngest first: they have the most
+    /// years ahead of them).
+    fn settle(&mut self, id: TribeId, from: RegionId, target: RegionId, settlers: u32) {
+        let hearth = self.map.regions[target.0 as usize].center;
+        let tick = self.tick;
+        let tribe = &mut self.tribes[id.0 as usize];
+        tribe.stockpile.food -= SETTLE_FOOD_COST;
+        tribe.housing += HOUSE_CAPACITY; // the settlers' first hut
+        tribe.settlements.push(Settlement { region: target, hearth, founded: tick });
+        self.region_owner[target.0 as usize] = Some(id);
+        let mut left = settlers;
+        for v in self.villagers.iter_mut().rev() {
+            if left == 0 {
+                break;
+            }
+            if v.tribe == id && v.home == from {
+                v.home = target;
+                left -= 1;
+            }
+        }
+    }
 }
 
 #[cfg(test)]

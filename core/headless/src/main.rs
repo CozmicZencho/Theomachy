@@ -101,7 +101,7 @@ fn run(opts: &Options) {
 
 /// Every god blesses a random tile and creates a villager near its own
 /// tribe's capital; now and then it also tries to create one somewhere
-/// random. Some of these are refused (water, another tribe's land), which is
+/// random, and sends its tribes an omen about a random place. Some of these are refused (water, another tribe's land), which is
 /// on purpose: refusals must replay identically too.
 fn issue_scripted_commands(session: &mut Session, rng: &mut Rng) {
     let (w, h) = (session.world().map.width, session.world().map.height);
@@ -117,6 +117,10 @@ fn issue_scripted_commands(session: &mut Session, rng: &mut Rng) {
         if rng.chance(1, 4) {
             let (x, y) = (rng.below(w) as i32, rng.below(h) as i32);
             session.submit(god, Command::SpawnVillager { x, y });
+        }
+        if rng.chance(1, 3) {
+            let (x, y) = (rng.below(w) as i32, rng.below(h) as i32);
+            session.submit(god, Command::Omen { x, y });
         }
     }
 }

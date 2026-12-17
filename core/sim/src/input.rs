@@ -42,6 +42,8 @@ pub enum RejectReason {
     NothingToBless = 5,
     /// The input arrived after its tick had already run.
     TooLate = 6,
+    /// The god has no living tribe to send a sign to.
+    NoFollowers = 7,
 }
 
 impl RejectReason {
@@ -53,6 +55,7 @@ impl RejectReason {
             RejectReason::NoLandNearby => "no land near the target",
             RejectReason::NothingToBless => "no grass there to bless",
             RejectReason::TooLate => "command arrived too late",
+            RejectReason::NoFollowers => "no tribe follows you",
         }
     }
 }

@@ -36,7 +36,7 @@ pub use rng::Rng;
 pub use save::{LoadError, SAVE_FORMAT_VERSION};
 pub use session::Session;
 pub use species::{SpeciesId, SpeciesTraits, SPECIES};
-pub use tribe::{Omen, Settlement, Temperament, Tribe, TribeId};
+pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId};
 
 /// The rules version. Two builds with the same `SIM_VERSION` turn the same
 /// setup and inputs into the same game, bit for bit. Saves, replays and (in
@@ -46,7 +46,7 @@ pub use tribe::{Omen, Settlement, Temperament, Tribe, TribeId};
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 4;
+pub const SIM_VERSION: u32 = 5;
 
 use serde::{Deserialize, Serialize};
 
@@ -67,6 +67,9 @@ pub const START_HOUSING: u32 = 8;
 pub const HOUSE_CAPACITY: u32 = 4;
 pub const HOUSE_WOOD_COST: u32 = 20;
 pub const HOUSE_STONE_COST: u32 = 10;
+/// A house of timber alone, or of stone alone, for land short of the other.
+pub const TIMBER_HOUSE_WOOD: u32 = 40;
+pub const STONE_HOUSE_STONE: u32 = 30;
 /// Ticks between berry bushes regrowing one unit of food.
 pub const BERRY_REGROW_INTERVAL: u64 = 25;
 /// Founders of each tribe.
@@ -76,6 +79,20 @@ pub const MAX_START_BOLDNESS: u32 = 40;
 /// A new tribe's devotion is rolled from this to this plus the spread.
 pub const MIN_START_DEVOTION: u32 = 40;
 pub const DEVOTION_SPREAD: u32 = 50;
+/// How often each tribe takes stock and decides what to do.
+pub const TRIBE_THINK_INTERVAL: u64 = 100;
+/// A tribe settles new land once its most crowded settlement reaches this
+/// percent of what its species tolerates, less half its boldness.
+pub const EXPAND_AT_PERCENT: u32 = 80;
+/// Food a tribe spends to send settlers to new land.
+pub const SETTLE_FOOD_COST: u32 = 40;
+/// Fewest people sent to found a settlement.
+pub const MIN_SETTLERS: u32 = 2;
+/// Random weight in a tribe's choice of where to settle, against about 4 per
+/// resource tile plus 1 per land tile.
+pub const SETTLE_WHIM: u32 = 60;
+/// How long a tribe remembers an omen.
+pub const OMEN_TICKS: u64 = 3_000;
 /// Tiles a blessing reaches in each direction (a 5x5 square).
 pub const BLESS_RADIUS: i32 = 2;
 
@@ -87,6 +104,10 @@ pub enum Command {
     SpawnVillager { x: i32, y: i32 },
     /// Divine blessing: grass around the tile bursts into berry bushes.
     Bless { x: i32, y: i32 },
+    /// A sign over the region at the tile, sent to every tribe that follows
+    /// this god. Each tribe heeds it or not, by its devotion; a heeding tribe
+    /// tries to settle toward that region. It is a hint, never an order.
+    Omen { x: i32, y: i32 },
 }
 
 /// What a villager is doing. Values are part of the C ABI.
@@ -330,6 +351,9 @@ impl World {
         if self.tick % GROWTH_INTERVAL == 0 {
             self.grow_tribes();
         }
+        if self.tick % TRIBE_THINK_INTERVAL == TRIBE_THINK_INTERVAL / 2 {
+            self.tribes_decide();
+        }
         self.tick += 1;
         rejections
     }
@@ -370,6 +394,21 @@ impl World {
                 }
                 if !blessed {
                     return Err(RejectReason::NothingToBless);
+                }
+            }
+            Command::Omen { x, y } => {
+                if !self.map.in_bounds(x, y) {
+                    return Err(RejectReason::OutOfBounds);
+                }
+                let region = self.map.region_at(x, y).ok_or(RejectReason::NoLandNearby)?;
+                let god = input.player;
+                if !self.followers(god).any(|t| !t.settlements.is_empty()) {
+                    return Err(RejectReason::NoFollowers);
+                }
+                let until = self.tick + OMEN_TICKS;
+                for tribe in self.tribes.iter_mut().filter(|t| t.patron == god && !t.settlements.is_empty()) {
+                    let heeded = self.rng.chance(tribe.temperament.devotion as u32, 100);
+                    tribe.omen = Some(Omen { region, from: god, until, heeded });
                 }
             }
         }
@@ -501,6 +540,11 @@ impl World {
     }
 
     fn finish_gathering(&mut self, v: &mut Villager) {
+        // Land another tribe settled while this one worked is theirs now.
+        if self.owner_at(v.x, v.y).is_some_and(|owner| owner != v.tribe) {
+            v.activity = Activity::Idle;
+            return;
+        }
         let taken = match self.map.get_mut(v.x, v.y) {
             Some(tile) if tile.amount > 0 => {
                 let resource = tile.terrain.resource();
@@ -552,12 +596,13 @@ impl World {
         for t in 0..self.tribes.len() {
             let population = census.tribe_people[t];
             let tribe = &mut self.tribes[t];
-            let s = &mut tribe.stockpile;
-            if population + 2 >= tribe.housing && s.wood >= HOUSE_WOOD_COST && s.stone >= HOUSE_STONE_COST {
-                s.wood -= HOUSE_WOOD_COST;
-                s.stone -= HOUSE_STONE_COST;
-                tribe.housing += HOUSE_CAPACITY;
-                self.stats.houses += 1;
+            if population + 2 >= tribe.housing {
+                if let Some((wood, stone)) = house_cost(tribe.stockpile) {
+                    tribe.stockpile.wood -= wood;
+                    tribe.stockpile.stone -= stone;
+                    tribe.housing += HOUSE_CAPACITY;
+                    self.stats.houses += 1;
+                }
             }
             let Some(home) = self.roomiest_settlement(TribeId(t as u32), &census) else { continue };
             let tribe = &mut self.tribes[t];
@@ -667,6 +712,14 @@ impl World {
         h.u32(self.stats.houses);
         h.0
     }
+}
+
+/// What the tribe's next house costs in (wood, stone), if it can afford
+/// one: wood and stone, or all timber, or all stone, whichever it has.
+pub fn house_cost(s: Stockpile) -> Option<(u32, u32)> {
+    [(HOUSE_WOOD_COST, HOUSE_STONE_COST), (TIMBER_HOUSE_WOOD, 0), (0, STONE_HOUSE_STONE)]
+        .into_iter()
+        .find(|&(wood, stone)| s.wood >= wood && s.stone >= stone)
 }
 
 /// FNV-1a, 64-bit.
@@ -863,9 +916,15 @@ mod tests {
                 run(&mut w, 100);
                 for v in &w.villagers {
                     if v.activity == Activity::Gathering {
+                        // Land settled by another tribe while this one
+                        // walked out to it is given up, not worked.
                         let owner = w.owner_at(v.x, v.y);
+                        let region = w.map.region_at(v.x, v.y).unwrap();
+                        let just_settled = owner
+                            .and_then(|o| w.tribes[o.0 as usize].settlement(region))
+                            .is_some_and(|s| s.founded + 600 > w.tick);
                         assert!(
-                            owner.is_none() || owner == Some(v.tribe),
+                            owner.is_none() || owner == Some(v.tribe) || just_settled,
                             "seed {seed}: villager {} poaching",
                             v.id
                         );
@@ -888,6 +947,59 @@ mod tests {
         assert_eq!((rejected[0].input.player, rejected[0].reason), (P0, RejectReason::NotYourLand));
         assert_eq!(w.census().tribe_people[1], STARTING_VILLAGERS + 1);
         assert!(w.villagers.iter().filter(|v| v.tribe == TribeId(1)).all(|v| v.species == SpeciesId::SAURAN));
+    }
+
+    #[test]
+    fn tribes_settle_new_land_on_their_own() {
+        for seed in [1, 7, 99] {
+            let mut w = World::from_setup(&GameSetup::with_ai_gods(seed, 96, 96, 3));
+            run(&mut w, 8000);
+            let grown = w.tribes.iter().filter(|t| t.settlements.len() > 1).count();
+            assert!(grown >= 2, "seed {seed}: only {grown} tribes settled new land");
+            // Ownership and settlements agree, one owner per region.
+            for t in &w.tribes {
+                for s in &t.settlements {
+                    assert_eq!(w.region_owner[s.region.0 as usize], Some(t.id));
+                }
+            }
+            let owned: usize = w.tribes.iter().map(|t| t.settlements.len()).sum();
+            assert_eq!(owned, w.region_owner.iter().filter(|o| o.is_some()).count());
+        }
+    }
+
+    #[test]
+    fn a_heeded_omen_draws_a_tribe_toward_it() {
+        let mut w = World::from_setup(&GameSetup::with_ai_gods(4, 96, 96, 1));
+        w.tribes[0].temperament.devotion = 100;
+        w.tribes[0].stockpile.food = 500;
+        let capital = w.tribes[0].capital().unwrap().region;
+        let target = *w.map.regions[capital.0 as usize]
+            .neighbours
+            .iter()
+            .find(|r| w.region_owner[r.0 as usize].is_none())
+            .expect("a free neighbour");
+        let (x, y) = w.map.regions[target.0 as usize].center;
+        assert!(w.step(&[input(&w, P0, 0, Command::Omen { x, y })]).is_empty());
+        assert!(w.tribes[0].omen.unwrap().heeded);
+        run(&mut w, TRIBE_THINK_INTERVAL as u32);
+        assert_eq!(w.region_owner[target.0 as usize], Some(TribeId(0)));
+        assert!(w.villagers.iter().any(|v| v.home == target));
+        run(&mut w, TRIBE_THINK_INTERVAL as u32);
+        assert!(w.tribes[0].omen.is_none(), "a fulfilled omen is forgotten");
+    }
+
+    #[test]
+    fn omens_need_land_and_followers() {
+        let mut w = World::from_setup(&GameSetup::with_ai_gods(4, 64, 64, 40));
+        let ghost = PlayerId(w.players.len() as u8 - 1);
+        assert!(w.followers(ghost).next().is_none(), "more gods than regions");
+        let (x, y) = w.tribes[0].capital().unwrap().hearth;
+        let rejected = w.step(&[
+            input(&w, P0, 0, Command::Omen { x: 0, y: 0 }),
+            input(&w, ghost, 0, Command::Omen { x, y }),
+        ]);
+        let reasons: Vec<_> = rejected.iter().map(|r| r.reason).collect();
+        assert_eq!(reasons, [RejectReason::NoLandNearby, RejectReason::NoFollowers]);
     }
 
     #[test]

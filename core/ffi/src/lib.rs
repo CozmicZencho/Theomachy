@@ -384,6 +384,7 @@ pub extern "C" fn theo_sim_last_rejection(handle: *const TheoSim, out: *mut Theo
         command: match r.input.command {
             Command::SpawnVillager { .. } => 1,
             Command::Bless { .. } => 2,
+            Command::Omen { .. } => 3,
         },
         _reserved: 0,
     };
