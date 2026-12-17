@@ -53,7 +53,7 @@ become multiplayer later.
 ## Prerequisites
 
 - [Rust](https://rustup.rs) (stable)
-- [Unity Hub](https://unity.com/download) with a **Unity 6** editor
+- [Unity Hub](https://unity.com/download) with **Unity 6.7 LTS (6000.7.1f1)**
 - [Git LFS](https://git-lfs.com), then run `git lfs install` once per machine
 
 ## Build and run
@@ -72,13 +72,17 @@ become multiplayer later.
    `unity/Assets/Plugins/` (that folder is git-ignored; it is build output).
 
 2. **Open the Unity project.** In Unity Hub choose *Add → Add project from
-   disk* and select the `unity` folder. Pick a Unity 6 editor if asked. The
-   first open takes a while as Unity generates `Library/` and
-   `ProjectSettings/`. Commit the generated `ProjectSettings/` and the `.meta`
-   files afterwards.
+   disk* and select the `unity` folder. It opens with Unity 6000.7.1f1 (pinned
+   in `ProjectSettings/ProjectVersion.txt`). The first open takes a while as
+   Unity builds `Library/`. Commit any new `.meta` files and
+   `Packages/packages-lock.json` that Unity creates.
 
 3. **Press Play** in any scene, even an empty one. `Bootstrap.cs` builds the
    world, map, villagers, camera and HUD automatically.
+
+> **Render pipeline:** the project uses the Built-In Render Pipeline, which
+> Unity deprecated in 6.5 and supports through the 6.7 LTS. Plan a move to URP
+> before upgrading past 6.7. Input uses the legacy Input Manager.
 
 > **Rebuilding the plugin:** Unity keeps a native plugin loaded until the
 > editor quits. After running the build script again, restart Unity. On
