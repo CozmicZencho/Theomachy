@@ -65,6 +65,10 @@ must be checked in the editor.
 
 ## Roadmap
 
+1.0 is single-player, 2.0 adds multiplayer on the same sim.
+`docs/ROADMAP.md` has the full plan, including Phase 0 (players, stamped
+commands, replays, cross-platform hash checks) that comes before Milestone 1.
+
 Milestones, in order:
 
 1. Islands: several islands plus a per-tile region (province) id map.
