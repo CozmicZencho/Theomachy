@@ -96,7 +96,7 @@ system is built and balanced with AI gods using it from the start.
 | **0.2.3** | `Session` owns the clock (pause and speed) and the input queue, outside `World`; saves format 2. | Done |
 | **0.2.4** | `SIM_VERSION`, and one overflow behaviour: `overflow-checks = true` in release, so every build aborts on overflow. | Done |
 | **0.2.5** | Replay files, `theomachy-headless --record / --replay`, a checked-in golden replay played on Windows, macOS (Intel and Apple Silicon) and Linux in CI. Unity saves a replay with F6 and on quit. | Done (one PR, since the pieces depend on each other) |
-| **0.2.6** | Check in the Unity 6.7 editor: play a game, save a replay, and confirm headless reproduces its final hash. That meets the 0.2 "done when". | Done |
+| **0.2.6** | Check in the Unity 6.7 editor: play a game, save a replay, and confirm headless reproduces its final hash. That meets the 0.2 "done when". | Done (Dec 17 2026: a Unity replay reproduced its final hash in headless) |
 
 ### 0.3 in micro versions
 
