@@ -43,6 +43,7 @@ namespace Theomachy.View
         NativeSim _shownSim;
         MapView _shownView;
         int _width, _height;
+        Material _material;
 
         void Start()
         {
@@ -67,13 +68,20 @@ namespace Theomachy.View
             // Tile (x, y) covers world [x, x+1) x [y, y+1).
             quad.transform.localPosition = new Vector3(_width / 2f, _height / 2f, 1f);
             quad.transform.localScale = new Vector3(_width, _height, 1f);
-            var material = new Material(ShaderLookup.UnlitTinted()) { mainTexture = _texture };
-            quad.GetComponent<MeshRenderer>().sharedMaterial = material;
+            _material = new Material(ShaderLookup.UnlitTinted()) { mainTexture = _texture };
+            quad.GetComponent<MeshRenderer>().sharedMaterial = _material;
+        }
+
+        void OnDestroy()
+        {
+            // Quitting to the main menu destroys the world; free what Start made.
+            if (_texture != null) Destroy(_texture);
+            if (_material != null) Destroy(_material);
         }
 
         void Update()
         {
-            if (Input.GetKeyDown(KeyCode.R))
+            if (_host != null && !_host.InputBlocked && Input.GetKeyDown(KeyCode.R))
                 View = (MapView)(((int)View + 1) % 3);
         }
 

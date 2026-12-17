@@ -10,14 +10,25 @@
   `ProjectSettings/ProjectSettings.asset`). The scripts use `UnityEngine.Input`.
   If you switch to the Input System package, port the input code in
   `SimulationHost` and `CameraController` at the same time, or it will throw.
-- UI: IMGUI (`SimHud.cs`) for now, as a placeholder until there is a real
-  interface.
+- UI: IMGUI (`SimHud.cs`, `MainMenu.cs`, `PauseMenu.cs`, styled by
+  `MenuGui.cs`) for now, as a placeholder until there is a real interface.
 
 ## How it runs
 
-- `Bootstrap.cs` uses `[RuntimeInitializeOnLoadMethod]` to build everything at
-  Play time, in any scene, when no `SimulationHost` exists yet. Once real
-  scenes exist, place the components in them and Bootstrap steps aside.
+- `Bootstrap.cs` uses `[RuntimeInitializeOnLoadMethod]` to open the main menu
+  at Play time, in any scene, when no `SimulationHost` exists yet. A scene
+  that already has a `SimulationHost` skips the menu and plays directly.
+- `GameFlow.cs` moves between the menu and a world, all in code: New Game
+  builds the world object with the chosen seed and map size, Load Game opens
+  `quicksave.theo`, and Quit to Main Menu destroys the world (saving
+  `last.threplay`). When real scenes arrive, swap its internals for
+  `SceneManager.LoadScene`.
+- The menu only collects choices. The seed and map size go to the sim through
+  `theo_sim_create_match`; text seeds are hashed with FNV-1a in C#, so the
+  same word gives the same world everywhere. Settings (fullscreen, VSync,
+  volume) live in `PlayerPrefs` via `GameOptions`, never in saves.
+- Esc in a game opens the pause menu, which pauses the sim clock and blocks
+  game input (`SimulationHost.InputBlocked`) until it closes.
 - `SimulationHost` owns the native world. Each frame it passes
   `Time.unscaledDeltaTime` to the Rust clock and forwards input as commands
   from the local god (`NativeSim.LocalPlayer`, player 0). It never uses

@@ -23,6 +23,15 @@ namespace Theomachy.Simulation
         [Tooltip("AI rival gods (players 1 and up). They issue no commands yet.")]
         [Range(0, 31)] public int aiGods = 0;
 
+        /// <summary>
+        /// A world already loaded from a save. When set before Awake, the host
+        /// runs it instead of generating a new one from the fields above.
+        /// </summary>
+        [NonSerialized] public NativeSim preloaded;
+
+        /// <summary>Set while a menu is open, so keys and clicks do not reach the world.</summary>
+        [NonSerialized] public bool InputBlocked;
+
         public NativeSim Sim { get; private set; }
 
         /// <summary>Latest stats, refreshed every frame.</summary>
@@ -40,7 +49,8 @@ namespace Theomachy.Simulation
         {
             try
             {
-                Sim = new NativeSim(seed, mapWidth, mapHeight, aiGods);
+                Sim = preloaded ?? new NativeSim(seed, mapWidth, mapHeight, aiGods);
+                preloaded = null;
                 Stats = Sim.GetStats();
             }
             catch (DllNotFoundException)
@@ -59,7 +69,7 @@ namespace Theomachy.Simulation
         void Update()
         {
             if (Sim == null) return;
-            HandleInput();
+            if (!InputBlocked) HandleInput();
             // Unscaled time: the simulation has its own speed control, so it
             // must not also be affected by Time.timeScale.
             Sim.Advance(Time.unscaledDeltaTime);
@@ -166,23 +176,30 @@ namespace Theomachy.Simulation
             if (Sim != null) Stats = Sim.GetStats();
         }
 
+        public void SetPaused(bool paused)
+        {
+            Sim?.SetPaused(paused);
+            if (Sim != null) Stats = Sim.GetStats();
+        }
+
         public void SetSpeed(int speed)
         {
             Sim?.SetSpeed(Mathf.Clamp(speed, 1, 5));
             if (Sim != null) Stats = Sim.GetStats();
         }
 
-        string QuickSavePath => Path.Combine(Application.persistentDataPath, "quicksave.theo");
+        static string QuickSavePath => GameFlow.QuickSavePath;
 
         public void QuickSave()
         {
+            if (Sim == null) return;
             File.WriteAllBytes(QuickSavePath, Sim.Save());
             Debug.Log($"Saved tick {Stats.Tick} to {QuickSavePath}");
         }
 
         public void QuickLoad()
         {
-            if (!File.Exists(QuickSavePath)) return;
+            if (Sim == null || !File.Exists(QuickSavePath)) return;
             var loaded = NativeSim.Load(File.ReadAllBytes(QuickSavePath));
             if (loaded == null)
             {
