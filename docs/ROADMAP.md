@@ -118,6 +118,28 @@ system is built and balanced with AI gods using it from the start.
   The rule itself arrives with tribes (0.4) and applies per tribe too. Like every rule, it is computed in the sim from
   game state and tuned with headless.
 
+### Future ideas (Cozmic, Dec 2026)
+
+The game sits somewhere between a sandbox god game, a creature-and-miracle
+god game and a dynasty grand strategy game. Ideas to plan for, not yet
+scheduled:
+
+- **Claiming regions by war or negotiation.** Regions (0.3) are the unit of
+  territory, as provinces are in grand strategy games: tribes, communities
+  and nations gain them by conquest (war, 0.11) or by treaty, purchase or
+  tribute (relations, 0.10). The sim decides every transfer; ownership is
+  per region and records its owner.
+- **From pixel tiles to a province map.** The tile texture is a placeholder.
+  The target look is a political map with smooth province borders and
+  colours, drawn in Unity from the sim's region map, which becomes the flat
+  2D view of the paper-to-3D zoom (`docs/DESIGN.md`): zoomed out, a 2D
+  political map; zoomed in, 3D terrain. Best done once world generation
+  (0.7) settles the map shape, or whenever real art arrives. The sim never
+  knows the zoom level.
+- **Hero Card (after 1.0).** Clicking a notable NPC opens a card with their
+  name, traits, history and deeds. Needs named characters with their own
+  state in the sim first; Unity only displays it.
+
 ### Species (humanoid races)
 
 The world will hold several humanoid species, for example lizardfolk,
