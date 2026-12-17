@@ -4,25 +4,29 @@
 //! touches OS randomness, the clock, or floating point. All randomness comes
 //! from this generator, which is seeded once and stored in the world state.
 
-/// SplitMix64. Small, fast, and fully specified, so it behaves the same on
-/// every platform and every compiler version.
-#[derive(Clone, Debug, PartialEq, Eq)]
+use rand_chacha::rand_core::{RngCore, SeedableRng};
+use rand_chacha::ChaCha8Rng;
+use serde::{Deserialize, Serialize};
+
+/// ChaCha8, via `rand_chacha`. Its output for a given seed is part of the
+/// crate's value-stability promise, so it is the same on every platform and
+/// across patch releases. It also serializes, so saves resume exactly.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rng {
-    state: u64,
+    inner: ChaCha8Rng,
 }
 
 impl Rng {
     pub fn new(seed: u64) -> Self {
-        Self { state: seed }
+        Self { inner: ChaCha8Rng::seed_from_u64(seed) }
     }
 
     pub fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        mix(self.state)
+        self.inner.next_u64()
     }
 
     pub fn next_u32(&mut self) -> u32 {
-        (self.next_u64() >> 32) as u32
+        self.inner.next_u32()
     }
 
     /// Uniform value in `0..n`. Returns 0 when `n` is 0.
@@ -39,8 +43,12 @@ impl Rng {
         self.below(den) < num
     }
 
-    pub fn state(&self) -> u64 {
-        self.state
+    /// A compact fingerprint of the generator's position, for state hashes.
+    pub fn fingerprint(&self) -> u64 {
+        let pos = self.inner.get_word_pos();
+        let seed = self.inner.get_seed();
+        let seed_bits = u64::from_le_bytes(seed[..8].try_into().unwrap());
+        mix(seed_bits ^ pos as u64 ^ ((pos >> 64) as u64).rotate_left(32))
     }
 }
 
@@ -82,6 +90,6 @@ mod tests {
     fn known_first_value() {
         // Pins the algorithm so an accidental change breaks the build loudly:
         // changing it would desync saves and replays.
-        assert_eq!(Rng::new(0).next_u64(), 0xE220_A839_7B1D_CDAF);
+        assert_eq!(Rng::new(0).next_u64(), 0xB585_F767_A79A_3B6C);
     }
 }

@@ -20,9 +20,11 @@ pub const SPEED_MULTIPLIERS: [u32; 5] = [1, 2, 4, 8, 16];
 /// game trying to catch up.
 pub const MAX_TICKS_PER_ADVANCE: u32 = 64;
 
+use serde::{Deserialize, Serialize};
+
 const MICROS_PER_SECOND: u64 = 1_000_000;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Clock {
     paused: bool,
     speed: u8,

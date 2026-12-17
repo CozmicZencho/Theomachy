@@ -5,6 +5,7 @@
 // live in the core's clock, so the same rules apply later when a server runs it.
 
 using System;
+using System.IO;
 using Theomachy.Native;
 using UnityEngine;
 
@@ -68,6 +69,8 @@ namespace Theomachy.Simulation
                 if (Input.GetKeyDown(KeyCode.Alpha0 + speed)) SetSpeed(speed);
             if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) SetSpeed(Stats.Speed + 1);
             if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) SetSpeed(Stats.Speed - 1);
+            if (Input.GetKeyDown(KeyCode.F5)) QuickSave();
+            if (Input.GetKeyDown(KeyCode.F9)) QuickLoad();
 
             // Divine powers. Left click blesses the land, right click creates a villager.
             var cam = Camera.main;
@@ -93,6 +96,28 @@ namespace Theomachy.Simulation
         {
             Sim?.SetSpeed(Mathf.Clamp(speed, 1, 5));
             if (Sim != null) Stats = Sim.GetStats();
+        }
+
+        string QuickSavePath => Path.Combine(Application.persistentDataPath, "quicksave.theo");
+
+        public void QuickSave()
+        {
+            File.WriteAllBytes(QuickSavePath, Sim.Save());
+            Debug.Log($"Saved tick {Stats.Tick} to {QuickSavePath}");
+        }
+
+        public void QuickLoad()
+        {
+            if (!File.Exists(QuickSavePath)) return;
+            var loaded = NativeSim.Load(File.ReadAllBytes(QuickSavePath));
+            if (loaded == null)
+            {
+                Debug.LogWarning("Quicksave is from an incompatible version or damaged.");
+                return;
+            }
+            Sim.Dispose();
+            Sim = loaded;
+            Stats = Sim.GetStats();
         }
 
         void OnDestroy()

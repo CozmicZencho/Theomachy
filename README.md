@@ -94,6 +94,7 @@ become multiplayer later.
 | Mouse wheel | Zoom |
 | Left click | Bless the land: grass nearby becomes berry bushes |
 | Right click | Create a villager |
+| F5 / F9 | Quicksave / quickload |
 
 ## The first prototype
 
@@ -105,6 +106,8 @@ become multiplayer later.
 - With spare food the village raises new villagers; with wood and stone it
   builds houses that raise the population cap.
 - Felled forest and quarried hills turn to grass; berry bushes regrow.
+- Save and load the whole world, RNG included, so a loaded game continues
+  exactly as it would have. Saves are versioned (`core/sim/src/save.rs`).
 
 ## Working on the Rust core
 
@@ -122,11 +125,12 @@ state hash, and with `--map` an ASCII map (`~` water, `.` grass, `T` forest,
 Rules to keep the simulation deterministic:
 
 - No `f32`/`f64` in simulation state or logic. Use integers or fixed-point.
-- All randomness through the world's `Rng`. Never `rand::thread_rng`, time, or addresses.
+- All randomness through the world's `Rng` (seeded ChaCha8). Never `rand::thread_rng`, time, or addresses.
 - No iteration over `HashMap`/`HashSet`. Use `Vec`, `BTreeMap`, or sort first.
 - Player actions enter only as `Command`s queued for the next tick.
 - If you change gameplay, the determinism tests still must pass; if you
   change the RNG or hash, expect saves and replays to break.
+- If a saved struct changes shape, bump `SAVE_FORMAT_VERSION`.
 
 ### Changing the C ABI
 
@@ -135,12 +139,11 @@ Rules to keep the simulation deterministic:
 exactly. Change both together and bump `THEO_ABI_VERSION` / `AbiVersion`; the
 C# side refuses to run against a mismatched plugin with a clear error.
 
-## Roadmap ideas
+## Design and roadmap
 
-- Save/load (serialize `World`; determinism makes replays nearly free)
-- More divine powers, faith and worship as a resource
-- Multiple villages, culture and technology
-- Dedicated server and lockstep multiplayer from `core/headless`
+See [docs/DESIGN.md](docs/DESIGN.md) for the design notes (region map, chunked
+generation, simulation tiers, terrain rendering, crate choices) and the
+milestone order: islands, tribes, AI NPCs, then full world generation.
 
 ## License
 

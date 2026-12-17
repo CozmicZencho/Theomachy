@@ -21,7 +21,7 @@ use theomachy_sim::{Command, World};
 
 /// Bumped whenever a signature or struct layout here changes. The C# side
 /// checks it at startup so a stale plugin binary fails with a clear message.
-pub const THEO_ABI_VERSION: u32 = 1;
+pub const THEO_ABI_VERSION: u32 = 2;
 
 pub struct TheoSim {
     world: World,
@@ -243,6 +243,35 @@ pub extern "C" fn theo_sim_cmd_bless(handle: *mut TheoSim, x: i32, y: i32) {
     }
 }
 
+/// Writes a save of the world into `out` if it fits in `capacity` bytes.
+/// Always returns the save's full size: call once with a null buffer to learn
+/// the size, then again with a buffer that large.
+#[no_mangle]
+pub extern "C" fn theo_sim_save(handle: *const TheoSim, out: *mut u8, capacity: u32) -> u32 {
+    let Some(s) = sim(handle) else { return 0 };
+    let bytes = s.world.save();
+    if !out.is_null() && bytes.len() <= capacity as usize {
+        // SAFETY: out is non-null with room for `capacity` >= len bytes.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len()) };
+    }
+    bytes.len() as u32
+}
+
+/// Creates a world from save bytes. Returns null if they are not a valid save
+/// for this build (wrong file, unsupported format version, or damaged).
+#[no_mangle]
+pub extern "C" fn theo_sim_load(bytes: *const u8, len: u32) -> *mut TheoSim {
+    if bytes.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: bytes is non-null and points to `len` caller-owned bytes.
+    let slice = unsafe { std::slice::from_raw_parts(bytes, len as usize) };
+    match World::load(slice) {
+        Ok(world) => Box::into_raw(Box::new(TheoSim { world })),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 /// Fingerprint of the full simulation state, for desync detection.
 #[no_mangle]
 pub extern "C" fn theo_sim_state_hash(handle: *const TheoSim) -> u64 {
@@ -305,6 +334,15 @@ mod tests {
         assert!(after.population >= stats.population);
         assert_ne!(theo_sim_state_hash(h), 0);
 
+        let size = theo_sim_save(h, ptr::null_mut(), 0);
+        let mut save = vec![0u8; size as usize];
+        assert_eq!(theo_sim_save(h, save.as_mut_ptr(), size), size);
+        let loaded = theo_sim_load(save.as_ptr(), size);
+        assert!(!loaded.is_null());
+        assert_eq!(theo_sim_state_hash(loaded), theo_sim_state_hash(h));
+        assert!(theo_sim_load(save.as_ptr(), 3).is_null());
+
+        theo_sim_destroy(loaded);
         theo_sim_destroy(h);
     }
 }

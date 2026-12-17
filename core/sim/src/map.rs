@@ -4,11 +4,12 @@
 //! map on every machine.
 
 use crate::rng::{hash2, Rng};
+use serde::{Deserialize, Serialize};
 
 /// What a tile is. The numeric values are part of the C ABI: Unity reads
 /// them as bytes, so do not reorder.
 #[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Terrain {
     Water = 0,
     Grass = 1,
@@ -19,7 +20,7 @@ pub enum Terrain {
 
 /// The goods villagers gather and the village stores.
 #[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Resource {
     Food = 0,
     Wood = 1,
@@ -41,7 +42,7 @@ impl Terrain {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tile {
     pub terrain: Terrain,
     /// Units of the tile's resource left to gather.
@@ -52,7 +53,7 @@ pub const FOREST_WOOD: u16 = 40;
 pub const HILLS_STONE: u16 = 60;
 pub const BERRY_FOOD: u16 = 30;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Map {
     pub width: u32,
     pub height: u32,

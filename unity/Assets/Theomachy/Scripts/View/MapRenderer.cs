@@ -23,7 +23,8 @@ namespace Theomachy.View
         Texture2D _texture;
         byte[] _terrain;
         Color32[] _pixels;
-        uint _shownRevision = uint.MaxValue;
+        uint _shownRevision;
+        NativeSim _shownSim;
 
         void Start()
         {
@@ -55,7 +56,10 @@ namespace Theomachy.View
             var sim = _host.Sim;
             if (sim == null || _texture == null) return;
             uint revision = sim.MapRevision;
-            if (revision == _shownRevision) return;
+            // A quickload swaps in a new world, whose revision may happen to match.
+            if (sim == _shownSim && revision == _shownRevision) return;
+            if (sim.Width * sim.Height != _terrain.Length) return; // size changes need a new texture
+            _shownSim = sim;
             _shownRevision = revision;
 
             sim.CopyTerrain(_terrain);

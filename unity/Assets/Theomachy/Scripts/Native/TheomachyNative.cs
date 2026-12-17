@@ -54,7 +54,7 @@ namespace Theomachy.Native
     /// <summary>Raw entry points. Prefer the <see cref="NativeSim"/> wrapper.</summary>
     public static class TheomachyNative
     {
-        public const uint AbiVersion = 1;
+        public const uint AbiVersion = 2;
 
         // Unity resolves this to theomachy_ffi.dll, libtheomachy_ffi.dylib or
         // libtheomachy_ffi.so in Assets/Plugins.
@@ -110,6 +110,12 @@ namespace Theomachy.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern ulong theo_sim_state_hash(IntPtr sim);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_save(IntPtr sim, [Out] byte[] buffer, uint capacity);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr theo_sim_load(byte[] bytes, uint length);
     }
 
     /// <summary>
@@ -121,18 +127,47 @@ namespace Theomachy.Native
         IntPtr _handle;
 
         public NativeSim(ulong seed, int width, int height)
+            : this(CheckAbi(() => TheomachyNative.theo_sim_create(seed, (uint)width, (uint)height)))
+        {
+        }
+
+        NativeSim(IntPtr handle)
+        {
+            _handle = handle;
+            Width = (int)TheomachyNative.theo_sim_map_width(_handle);
+            Height = (int)TheomachyNative.theo_sim_map_height(_handle);
+            TheomachyNative.theo_sim_home(_handle, out int hx, out int hy);
+            HomeX = hx;
+            HomeY = hy;
+        }
+
+        /// <summary>
+        /// Restores a world from <see cref="Save"/> bytes. Returns null if the
+        /// bytes are not a save this build can read.
+        /// </summary>
+        public static NativeSim Load(byte[] save)
+        {
+            IntPtr handle = CheckAbi(() => TheomachyNative.theo_sim_load(save, (uint)save.Length));
+            return handle == IntPtr.Zero ? null : new NativeSim(handle);
+        }
+
+        /// <summary>The whole world as bytes, including the RNG and pending commands.</summary>
+        public byte[] Save()
+        {
+            uint size = TheomachyNative.theo_sim_save(_handle, null, 0);
+            var buffer = new byte[size];
+            TheomachyNative.theo_sim_save(_handle, buffer, size);
+            return buffer;
+        }
+
+        static IntPtr CheckAbi(Func<IntPtr> create)
         {
             uint abi = TheomachyNative.theo_abi_version();
             if (abi != TheomachyNative.AbiVersion)
                 throw new InvalidOperationException(
                     $"theomachy_ffi plugin speaks ABI {abi} but the C# bindings expect {TheomachyNative.AbiVersion}. " +
                     "Rebuild the plugin with scripts/build-native and restart Unity.");
-            _handle = TheomachyNative.theo_sim_create(seed, (uint)width, (uint)height);
-            Width = (int)TheomachyNative.theo_sim_map_width(_handle);
-            Height = (int)TheomachyNative.theo_sim_map_height(_handle);
-            TheomachyNative.theo_sim_home(_handle, out int hx, out int hy);
-            HomeX = hx;
-            HomeY = hy;
+            return create();
         }
 
         public int Width { get; }

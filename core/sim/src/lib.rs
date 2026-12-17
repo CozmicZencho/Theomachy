@@ -14,10 +14,14 @@
 pub mod clock;
 pub mod map;
 pub mod rng;
+pub mod save;
 
 pub use clock::Clock;
 pub use map::{Map, Resource, Terrain, Tile};
 pub use rng::Rng;
+pub use save::{LoadError, SAVE_FORMAT_VERSION};
+
+use serde::{Deserialize, Serialize};
 
 /// Ticks between villager steps from one tile to the next.
 pub const MOVE_TICKS: u8 = 3;
@@ -47,7 +51,7 @@ pub const STARTING_VILLAGERS: u32 = 5;
 
 /// Player input. Commands are queued and applied at the start of the next
 /// tick, in the order received, so every peer applies them identically.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
     /// Divine creation: a new villager appears at (or near) the tile.
     SpawnVillager { x: i32, y: i32 },
@@ -57,7 +61,7 @@ pub enum Command {
 
 /// What a villager is doing. Values are part of the C ABI.
 #[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Activity {
     Idle = 0,
     Walking = 1,
@@ -65,7 +69,7 @@ pub enum Activity {
     Returning = 3,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Villager {
     pub id: u32,
     pub x: i32,
@@ -103,7 +107,7 @@ impl Villager {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stockpile {
     pub food: u32,
     pub wood: u32,
@@ -120,7 +124,7 @@ impl Stockpile {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stats {
     pub births: u32,
     pub deaths: u32,
@@ -128,7 +132,7 @@ pub struct Stats {
 }
 
 /// The whole simulation state, plus the clock that paces it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct World {
     pub seed: u64,
     pub tick: u64,
@@ -405,7 +409,7 @@ impl World {
         let mut h = Fnv::new();
         h.u64(self.seed);
         h.u64(self.tick);
-        h.u64(self.rng.state());
+        h.u64(self.rng.fingerprint());
         h.u32(self.next_villager_id);
         for t in &self.map.tiles {
             h.u32(t.terrain as u32);

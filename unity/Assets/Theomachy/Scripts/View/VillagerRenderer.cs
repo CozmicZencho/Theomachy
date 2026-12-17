@@ -47,6 +47,7 @@ namespace Theomachy.View
             var sim = _host.Sim;
             if (sim == null) return;
 
+            _home.localPosition = new Vector3(sim.HomeX + 0.5f, sim.HomeY + 0.5f, 0.5f);
             int count = sim.CopyVillagers(ref _buffer, _host.Stats.Population);
             while (_pool.Count < count)
             {
