@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["core/sim", "core/ffi", "core/headless"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.75"
+
+[profile.release]
+# Keep the native plugin small and fast. Panics must never unwind into C#.
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+panic = "abort"
