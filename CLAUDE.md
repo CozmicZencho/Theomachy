@@ -14,13 +14,17 @@ places, terms or plot from the novel.
   will become the dedicated multiplayer server.
 - `unity/` is the Unity project. It renders, takes input and shows UI. It
   never decides what happens in the world.
-- Pause and speed live in the Rust `Clock`: paused runs 0 ticks, and speeds
-  1 to 5 run 10/20/40/80/160 ticks per second. Frame rate never changes
-  results.
+- `World` is pure game state. A `Session` drives it and holds what is not
+  game state: the `Clock` (pause and speed), the input queue and the replay
+  log. Paused runs 0 ticks, and speeds 1 to 5 run 10/20/40/80/160 ticks per
+  second. Frame rate never changes results.
+- Every god, human or AI, is a `Player` with a `PlayerId` (up to 32 per
+  match). Anything a god owns records its owner `PlayerId`.
 
 Multiplayer plan: the server owns the clock, collects every player's
-`Command`s, and peers stay in sync through determinism (lockstep) or state
-broadcast. `World::state_hash()` detects desyncs.
+`Input`s, and peers stay in sync through determinism (lockstep).
+`World::state_hash()` detects desyncs, and `SIM_VERSION` says two builds play
+by identical rules.
 
 ## Hard rules
 
@@ -33,7 +37,9 @@ on. Breaking one is a bug even if every test passes.
    `thread_rng`, OS entropy, time, or pointer addresses.
 3. Never iterate a `HashMap`/`HashSet` in the sim. Use `Vec`, `BTreeMap`, or
    sort first.
-4. Player input enters only as a `Command`, queued for the next tick.
+4. Player input enters only as a `Command` stamped into an `Input`
+   (`tick`, `player`, `seq`), and the sim validates it. Unity never decides
+   whether a command is allowed.
 5. Simulation tiers, chunk loading and level of detail must be decided from
    game state, never from the camera or what a player is looking at.
 6. If a serialized struct changes shape, bump `SAVE_FORMAT_VERSION`
@@ -41,6 +47,11 @@ on. Breaking one is a bug even if every test passes.
 7. If an FFI signature or `#[repr(C)]` struct changes, update
    `unity/Assets/Theomachy/Scripts/Native/TheomachyNative.cs` to match and
    bump `THEO_ABI_VERSION` and `AbiVersion` together.
+8. If simulation behaviour changes (any outcome, not just struct shapes),
+   bump `SIM_VERSION` (`core/sim/src/lib.rs`) and re-record the golden replay
+   (`core/replays/README.md`).
+9. Integer overflow aborts in every build (`overflow-checks = true` in
+   release too). Arithmetic meant to wrap must use `wrapping_*`.
 
 ## Commands
 
@@ -49,12 +60,14 @@ cargo test                                   # all Rust tests (determinism, save
 cargo clippy --all-targets -- -D warnings    # CI runs this on latest stable
 cargo fmt --check                            # CI runs this
 cargo run --release -p theomachy-headless -- --seed 7 --ticks 20000 --map
+cargo run --release -p theomachy-headless -- --replay core/replays/golden.threplay
 scripts/build-native.sh                      # build the plugin into unity/Assets/Plugins (macOS/Linux)
 scripts\build-native.ps1                     # same on Windows
 ```
 
 CI (`.github/workflows/rust.yml`) runs fmt, clippy and tests, then builds the
-plugin on Windows, macOS and Linux. There is no Unity CI, so Unity changes
+plugin and plays the golden replay on Windows, macOS (Intel and Apple
+Silicon) and Linux, failing if any hash differs. There is no Unity CI, so Unity changes
 must be checked in the editor.
 
 ## Unity
@@ -65,7 +78,9 @@ must be checked in the editor.
 
 ## Roadmap
 
-1.0 is single-player, 2.0 adds multiplayer on the same sim.
+1.0 is single-player, 2.0 adds multiplayer on the same sim. Versions are
+major.minor.micro (for example 0.2.1), and each minor version ships as
+several micro versions.
 `docs/ROADMAP.md` has the full plan, including Phase 0 (players, stamped
 commands, replays, cross-platform hash checks) that comes before Milestone 1.
 

@@ -1,69 +1,173 @@
 //! Runs the simulation with no Unity attached.
 //!
-//! Today this is a debugging and balancing tool: run thousands of ticks in a
-//! second, print the village's progress and the state hash. Later it grows
-//! into the dedicated multiplayer server: the same `World`, a network layer
-//! that collects player `Command`s, and the server's own `Clock` deciding when
-//! ticks happen.
+//! Today this is a debugging, balancing and replay tool: run thousands of
+//! ticks in a second, print the village's progress and the state hash, record
+//! a replay, or play one back and check it. Later it grows into the dedicated
+//! multiplayer server: the same `Session`, a network layer that collects
+//! every god's `Input`s, and the server's own `Clock` deciding when ticks
+//! happen.
 //!
-//! Usage: theomachy-headless [--seed N] [--ticks N] [--size N] [--map]
+//! Usage:
+//!   theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N]
+//!                      [--scripted] [--record FILE] [--map]
+//!   theomachy-headless --replay FILE [--map]
+//!
+//! `--scripted` makes every god issue a few commands on a fixed schedule, so
+//! a recording exercises inputs, ordering and validation. `--replay` plays a
+//! replay file and exits with status 1 if any hash differs from the recording.
 
-use theomachy_sim::{Terrain, World};
+use theomachy_sim::rng::Rng;
+use theomachy_sim::{Command, GameSetup, PlayerId, Replay, Session, Terrain, World, SIM_VERSION};
+
+/// Ticks between scripted commands.
+const SCRIPT_INTERVAL: u64 = 250;
+
+struct Options {
+    seed: u64,
+    ticks: u64,
+    size: u32,
+    ai_gods: usize,
+    scripted: bool,
+    record: Option<String>,
+    replay: Option<String>,
+    show_map: bool,
+}
 
 fn main() {
-    let mut seed = 12345u64;
-    let mut ticks = 5_000u64;
-    let mut size = 64u32;
-    let mut show_map = false;
+    let opts = parse_args();
+    if let Some(path) = &opts.replay {
+        play_replay(path, opts.show_map);
+    } else {
+        run(&opts);
+    }
+}
 
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        let mut value = || args.next().and_then(|v| v.parse::<u64>().ok());
-        match arg.as_str() {
-            "--seed" => seed = value().unwrap_or_else(|| usage()),
-            "--ticks" => ticks = value().unwrap_or_else(|| usage()),
-            "--size" => size = value().unwrap_or_else(|| usage()) as u32,
-            "--map" => show_map = true,
-            _ => usage(),
+fn run(opts: &Options) {
+    let setup = GameSetup::with_ai_gods(opts.seed, opts.size, opts.size, opts.ai_gods);
+    let mut session = Session::new(setup);
+    let world = session.world();
+    println!(
+        "sim version {SIM_VERSION}, seed {}, {}x{} map, {} god(s), home at {:?}",
+        opts.seed,
+        world.map.width,
+        world.map.height,
+        world.players.len(),
+        world.village.home
+    );
+    print_header();
+    // The script's choices come from their own generator, never the world's.
+    let mut script_rng = Rng::new(opts.seed ^ 0x5C21_9700);
+    let report_every = (opts.ticks / 10).max(1);
+    for _ in 0..opts.ticks {
+        if opts.scripted && session.world().tick % SCRIPT_INTERVAL == 0 {
+            issue_scripted_commands(&mut session, &mut script_rng);
+        }
+        session.step();
+        if session.world().tick % report_every == 0 {
+            print_row(session.world());
         }
     }
+    let replay = session.replay();
+    println!("rejected inputs {}", session.rejected_total());
+    println!("state hash {:016x}", replay.end_hash);
 
-    let mut world = World::new(seed, size, size);
-    println!("seed {seed}, {}x{} map, home at {:?}", world.map.width, world.map.height, world.home);
+    if let Some(path) = &opts.record {
+        std::fs::write(path, replay.to_bytes())
+            .unwrap_or_else(|e| fail(&format!("cannot write {path}: {e}")));
+        println!("recorded {} inputs over {} ticks to {path}", replay.inputs.len(), replay.end_tick);
+    }
+    if opts.show_map {
+        print_map(session.world());
+    }
+}
+
+/// Every god blesses a random tile; the village's owner also creates a
+/// villager somewhere random. Some of these are refused (water, off their
+/// land), which is on purpose: refusals must replay identically too.
+fn issue_scripted_commands(session: &mut Session, rng: &mut Rng) {
+    let (w, h) = (session.world().map.width, session.world().map.height);
+    let owner = session.world().village.owner;
+    for i in 0..session.world().players.len() as u8 {
+        let (x, y) = (rng.below(w) as i32, rng.below(h) as i32);
+        session.submit(PlayerId(i), Command::Bless { x, y });
+        if PlayerId(i) == owner || rng.chance(1, 4) {
+            let (x, y) = (rng.below(w) as i32, rng.below(h) as i32);
+            session.submit(PlayerId(i), Command::SpawnVillager { x, y });
+        }
+    }
+}
+
+fn play_replay(path: &str, show_map: bool) {
+    let bytes = std::fs::read(path).unwrap_or_else(|e| fail(&format!("cannot read {path}: {e}")));
+    let replay = Replay::from_bytes(&bytes).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
+    let s = &replay.setup;
+    println!(
+        "replay {path}: sim version {}, seed {}, {}x{} map, {} god(s), {} inputs, {} ticks",
+        replay.sim_version,
+        s.seed,
+        s.width,
+        s.height,
+        s.players.len(),
+        replay.inputs.len(),
+        replay.end_tick
+    );
+    print_header();
+    let report_every = (replay.end_tick / 10).max(1);
+    let mut last = None;
+    let report = replay.play_with(|world| {
+        if world.tick % report_every == 0 {
+            print_row(world);
+        }
+        if show_map && world.tick == replay.end_tick {
+            last = Some(world.clone());
+        }
+    });
+    println!(
+        "checked {} checkpoints, {} inputs refused, final hash {:016x}",
+        report.checkpoints_checked, report.rejected_inputs, report.end_hash
+    );
+    if let Some(world) = last {
+        print_map(&world);
+    }
+    match report.first_divergence {
+        None => println!("OK: replay matches the recording"),
+        Some(d) => {
+            eprintln!(
+                "DESYNC: first difference by tick {}: expected {:016x}, got {:016x}",
+                d.tick, d.expected, d.actual
+            );
+            std::process::exit(1);
+        }
+    }
+}
+
+fn print_header() {
     println!(
         "{:>7} {:>5} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6}",
         "tick", "pop", "housing", "food", "wood", "stone", "births", "deaths"
     );
-    let report_every = (ticks / 10).max(1);
-    for _ in 0..ticks {
-        world.step();
-        if world.tick % report_every == 0 {
-            let s = &world.stockpile;
-            println!(
-                "{:>7} {:>5} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6}",
-                world.tick,
-                world.population(),
-                world.housing,
-                s.food,
-                s.wood,
-                s.stone,
-                world.stats.births,
-                world.stats.deaths
-            );
-        }
-    }
-    println!("state hash {:016x}", world.state_hash());
+}
 
-    if show_map {
-        print_map(&world);
-    }
+fn print_row(world: &World) {
+    let v = &world.village;
+    println!(
+        "{:>7} {:>5} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6}",
+        world.tick,
+        world.population(),
+        v.housing,
+        v.stockpile.food,
+        v.stockpile.wood,
+        v.stockpile.stone,
+        world.stats.births,
+        world.stats.deaths
+    );
 }
 
 fn print_map(world: &World) {
     for y in 0..world.map.height as i32 {
         let row: String = (0..world.map.width as i32)
             .map(|x| {
-                if (x, y) == world.home {
+                if (x, y) == world.village.home {
                     return 'H';
                 }
                 if world.villagers.iter().any(|v| (v.x, v.y) == (x, y)) {
@@ -83,7 +187,44 @@ fn print_map(world: &World) {
     }
 }
 
+fn parse_args() -> Options {
+    let mut opts = Options {
+        seed: 12345,
+        ticks: 5_000,
+        size: 64,
+        ai_gods: 0,
+        scripted: false,
+        record: None,
+        replay: None,
+        show_map: false,
+    };
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let mut number = || args.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or_else(|| usage());
+        match arg.as_str() {
+            "--seed" => opts.seed = number(),
+            "--ticks" => opts.ticks = number(),
+            "--size" => opts.size = number() as u32,
+            "--ai-gods" => opts.ai_gods = number() as usize,
+            "--scripted" => opts.scripted = true,
+            "--map" => opts.show_map = true,
+            "--record" => opts.record = Some(args.next().unwrap_or_else(|| usage())),
+            "--replay" => opts.replay = Some(args.next().unwrap_or_else(|| usage())),
+            _ => usage(),
+        }
+    }
+    opts
+}
+
+fn fail(message: &str) -> ! {
+    eprintln!("{message}");
+    std::process::exit(2);
+}
+
 fn usage() -> ! {
-    eprintln!("usage: theomachy-headless [--seed N] [--ticks N] [--size N] [--map]");
+    eprintln!(
+        "usage: theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N] [--scripted] [--record FILE] [--map]\n       \
+         theomachy-headless --replay FILE [--map]"
+    );
     std::process::exit(2);
 }

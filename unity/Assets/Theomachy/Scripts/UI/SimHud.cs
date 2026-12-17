@@ -24,11 +24,11 @@ namespace Theomachy.UI
             if (_host.Sim == null) return;
 
             var s = _host.Stats;
-            GUILayout.BeginArea(new Rect(10, 10, 300, 280), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(10, 10, 320, 320), GUI.skin.box);
             GUILayout.Label($"Tick {s.Tick}   ({s.TicksPerSecond} ticks/s)");
             GUILayout.Label($"Population {s.Population} / {s.Housing}   Houses {s.Houses}");
             GUILayout.Label($"Food {s.Food}   Wood {s.Wood}   Stone {s.Stone}");
-            GUILayout.Label($"Births {s.Births}   Deaths {s.Deaths}");
+            GUILayout.Label($"Births {s.Births}   Deaths {s.Deaths}   Gods {s.PlayerCount}");
 
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(s.IsPaused ? "Play" : "Pause", GUILayout.Width(70))) _host.TogglePause();
@@ -42,7 +42,8 @@ namespace Theomachy.UI
 
             GUILayout.Label("Space pause · 1-5 speed · WASD pan · wheel zoom");
             GUILayout.Label("Left click: bless land · Right click: create villager");
-            GUILayout.Label("F5 quicksave · F9 quickload");
+            GUILayout.Label("F5 quicksave · F9 quickload · F6 save replay");
+            if (!string.IsNullOrEmpty(_host.LastRejection)) GUILayout.Label(_host.LastRejection);
             GUILayout.EndArea();
         }
     }

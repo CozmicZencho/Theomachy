@@ -17,14 +17,20 @@
 // Each one null-checks its pointers and documents what it expects instead.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use theomachy_sim::{Command, World};
+use theomachy_sim::{Command, GameSetup, PlayerId, Session, SIM_VERSION};
 
 /// Bumped whenever a signature or struct layout here changes. The C# side
 /// checks it at startup so a stale plugin binary fails with a clear message.
-pub const THEO_ABI_VERSION: u32 = 2;
+pub const THEO_ABI_VERSION: u32 = 3;
 
 pub struct TheoSim {
-    world: World,
+    session: Session,
+}
+
+impl TheoSim {
+    fn boxed(session: Session) -> *mut TheoSim {
+        Box::into_raw(Box::new(TheoSim { session }))
+    }
 }
 
 #[repr(C)]
@@ -42,9 +48,29 @@ pub struct TheoStats {
     pub ticks_per_second: u32,
     /// Fraction of the way to the next tick, 0..=1000, for smooth rendering.
     pub tick_alpha_permille: u32,
+    /// Commands the sim has refused since the game began.
+    pub rejected_commands: u32,
+    /// Gods in the match, 1..=32. The local human is player 0.
+    pub player_count: u32,
     pub speed: u8,
     pub paused: u8,
     pub _reserved: [u8; 6],
+}
+
+/// A command the sim refused, and why.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TheoRejection {
+    /// The tick the command was meant for.
+    pub tick: u64,
+    pub seq: u32,
+    pub player: u8,
+    /// 1 unknown player, 2 off the map, 3 not your village, 4 no land nearby,
+    /// 5 nothing to bless, 6 too late.
+    pub reason: u8,
+    /// 1 spawn villager, 2 bless.
+    pub command: u8,
+    pub _reserved: u8,
 }
 
 #[repr(C)]
@@ -80,10 +106,24 @@ pub extern "C" fn theo_abi_version() -> u32 {
     THEO_ABI_VERSION
 }
 
-/// Creates a world. Width and height are clamped to 16..=512.
+/// The rules version. Saves and replays from another version are refused.
+#[no_mangle]
+pub extern "C" fn theo_sim_version() -> u32 {
+    SIM_VERSION
+}
+
+/// Creates a single-player world: one human god (player 0). Width and height
+/// are clamped to 16..=512.
 #[no_mangle]
 pub extern "C" fn theo_sim_create(seed: u64, width: u32, height: u32) -> *mut TheoSim {
-    Box::into_raw(Box::new(TheoSim { world: World::new(seed, width, height) }))
+    TheoSim::boxed(Session::single_player(seed, width, height))
+}
+
+/// Creates a match with the human as player 0 plus `ai_gods` AI gods
+/// (players 1..), at most 32 gods in all.
+#[no_mangle]
+pub extern "C" fn theo_sim_create_match(seed: u64, width: u32, height: u32, ai_gods: u32) -> *mut TheoSim {
+    TheoSim::boxed(Session::new(GameSetup::with_ai_gods(seed, width, height, ai_gods as usize)))
 }
 
 /// Destroys a world. Passing null is a no-op.
@@ -100,7 +140,7 @@ pub extern "C" fn theo_sim_destroy(handle: *mut TheoSim) {
 /// that are due at the current speed. Returns the number of ticks run.
 #[no_mangle]
 pub extern "C" fn theo_sim_advance(handle: *mut TheoSim, elapsed_micros: u64) -> u32 {
-    sim_mut(handle).map_or(0, |s| s.world.advance(elapsed_micros))
+    sim_mut(handle).map_or(0, |s| s.session.advance(elapsed_micros))
 }
 
 /// Runs exactly `ticks` ticks regardless of pause or speed.
@@ -108,7 +148,7 @@ pub extern "C" fn theo_sim_advance(handle: *mut TheoSim, elapsed_micros: u64) ->
 pub extern "C" fn theo_sim_step(handle: *mut TheoSim, ticks: u32) {
     if let Some(s) = sim_mut(handle) {
         for _ in 0..ticks {
-            s.world.step();
+            s.session.step();
         }
     }
 }
@@ -116,7 +156,7 @@ pub extern "C" fn theo_sim_step(handle: *mut TheoSim, ticks: u32) {
 #[no_mangle]
 pub extern "C" fn theo_sim_set_paused(handle: *mut TheoSim, paused: u8) {
     if let Some(s) = sim_mut(handle) {
-        s.world.clock.set_paused(paused != 0);
+        s.session.clock.set_paused(paused != 0);
     }
 }
 
@@ -124,28 +164,30 @@ pub extern "C" fn theo_sim_set_paused(handle: *mut TheoSim, paused: u8) {
 #[no_mangle]
 pub extern "C" fn theo_sim_set_speed(handle: *mut TheoSim, speed: u8) {
     if let Some(s) = sim_mut(handle) {
-        s.world.clock.set_speed(speed);
+        s.session.clock.set_speed(speed);
     }
 }
 
 #[no_mangle]
 pub extern "C" fn theo_sim_get_stats(handle: *const TheoSim, out: *mut TheoStats) -> u8 {
     let (Some(s), false) = (sim(handle), out.is_null()) else { return 0 };
-    let w = &s.world;
+    let (w, clock) = (s.session.world(), &s.session.clock);
     let stats = TheoStats {
         tick: w.tick,
         population: w.population(),
-        housing: w.housing,
-        food: w.stockpile.food,
-        wood: w.stockpile.wood,
-        stone: w.stockpile.stone,
+        housing: w.village.housing,
+        food: w.village.stockpile.food,
+        wood: w.village.stockpile.wood,
+        stone: w.village.stockpile.stone,
         births: w.stats.births,
         deaths: w.stats.deaths,
         houses: w.stats.houses,
-        ticks_per_second: w.clock.ticks_per_second(),
-        tick_alpha_permille: w.clock.alpha_permille(),
-        speed: w.clock.speed(),
-        paused: w.clock.paused() as u8,
+        ticks_per_second: clock.ticks_per_second(),
+        tick_alpha_permille: clock.alpha_permille(),
+        rejected_commands: s.session.rejected_total(),
+        player_count: w.players.len() as u32,
+        speed: clock.speed(),
+        paused: clock.paused() as u8,
         _reserved: [0; 6],
     };
     // SAFETY: out is non-null and points to caller-owned TheoStats.
@@ -155,19 +197,19 @@ pub extern "C" fn theo_sim_get_stats(handle: *const TheoSim, out: *mut TheoStats
 
 #[no_mangle]
 pub extern "C" fn theo_sim_map_width(handle: *const TheoSim) -> u32 {
-    sim(handle).map_or(0, |s| s.world.map.width)
+    sim(handle).map_or(0, |s| s.session.world().map.width)
 }
 
 #[no_mangle]
 pub extern "C" fn theo_sim_map_height(handle: *const TheoSim) -> u32 {
-    sim(handle).map_or(0, |s| s.world.map.height)
+    sim(handle).map_or(0, |s| s.session.world().map.height)
 }
 
 /// Increases whenever any tile's terrain changes. Re-copy the map only when
 /// this differs from the last value you saw.
 #[no_mangle]
 pub extern "C" fn theo_sim_map_revision(handle: *const TheoSim) -> u32 {
-    sim(handle).map_or(0, |s| s.world.map.revision)
+    sim(handle).map_or(0, |s| s.session.world().map.revision)
 }
 
 /// Writes the village home tile to `out_x`, `out_y`. Returns 1 on success.
@@ -176,8 +218,8 @@ pub extern "C" fn theo_sim_home(handle: *const TheoSim, out_x: *mut i32, out_y: 
     let (Some(s), false, false) = (sim(handle), out_x.is_null(), out_y.is_null()) else { return 0 };
     // SAFETY: both pointers are non-null and caller-owned.
     unsafe {
-        out_x.write(s.world.home.0);
-        out_y.write(s.world.home.1);
+        out_x.write(s.session.world().village.home.0);
+        out_y.write(s.session.world().village.home.1);
     }
     1
 }
@@ -187,7 +229,7 @@ pub extern "C" fn theo_sim_home(handle: *const TheoSim, out_x: *mut i32, out_y: 
 #[no_mangle]
 pub extern "C" fn theo_sim_copy_terrain(handle: *const TheoSim, out: *mut u8, capacity: u32) -> u32 {
     let (Some(s), false) = (sim(handle), out.is_null()) else { return 0 };
-    let tiles = &s.world.map.tiles;
+    let tiles = &s.session.world().map.tiles;
     let n = tiles.len().min(capacity as usize);
     // SAFETY: out is non-null with room for `capacity` >= n bytes.
     let dst = unsafe { std::slice::from_raw_parts_mut(out, n) };
@@ -206,7 +248,7 @@ pub extern "C" fn theo_sim_copy_villagers(
     capacity: u32,
 ) -> u32 {
     let (Some(s), false) = (sim(handle), out.is_null()) else { return 0 };
-    let villagers = &s.world.villagers;
+    let villagers = &s.session.world().villagers;
     let n = villagers.len().min(capacity as usize);
     // SAFETY: out is non-null with room for `capacity` >= n structs.
     let dst = unsafe { std::slice::from_raw_parts_mut(out, n) };
@@ -227,20 +269,63 @@ pub extern "C" fn theo_sim_copy_villagers(
     n as u32
 }
 
-/// Divine power: queue a new villager at (or near) a tile.
+/// Divine power for god `player`: a new villager at (or near) a tile, on
+/// the next tick. The sim may refuse it; see `theo_sim_last_rejection`.
 #[no_mangle]
-pub extern "C" fn theo_sim_cmd_spawn_villager(handle: *mut TheoSim, x: i32, y: i32) {
+pub extern "C" fn theo_sim_cmd_spawn_villager(handle: *mut TheoSim, player: u8, x: i32, y: i32) {
     if let Some(s) = sim_mut(handle) {
-        s.world.queue(Command::SpawnVillager { x, y });
+        s.session.submit(PlayerId(player), Command::SpawnVillager { x, y });
     }
 }
 
-/// Divine power: queue a blessing that turns nearby grass into berry bushes.
+/// Divine power for god `player`: nearby grass turns into berry bushes, on
+/// the next tick. The sim may refuse it; see `theo_sim_last_rejection`.
 #[no_mangle]
-pub extern "C" fn theo_sim_cmd_bless(handle: *mut TheoSim, x: i32, y: i32) {
+pub extern "C" fn theo_sim_cmd_bless(handle: *mut TheoSim, player: u8, x: i32, y: i32) {
     if let Some(s) = sim_mut(handle) {
-        s.world.queue(Command::Bless { x, y });
+        s.session.submit(PlayerId(player), Command::Bless { x, y });
     }
+}
+
+/// Writes the most recently refused command to `out`. Returns 1 if there is
+/// one, 0 if nothing has been refused yet. `TheoStats.rejected_commands`
+/// tells you when a new one arrives.
+#[no_mangle]
+pub extern "C" fn theo_sim_last_rejection(handle: *const TheoSim, out: *mut TheoRejection) -> u8 {
+    let (Some(s), false) = (sim(handle), out.is_null()) else { return 0 };
+    let Some(r) = s.session.recent_rejections().last() else { return 0 };
+    let rejection = TheoRejection {
+        tick: r.input.tick,
+        seq: r.input.seq,
+        player: r.input.player.0,
+        reason: r.reason as u8,
+        command: match r.input.command {
+            Command::SpawnVillager { .. } => 1,
+            Command::Bless { .. } => 2,
+        },
+        _reserved: 0,
+    };
+    // SAFETY: out is non-null and points to a caller-owned TheoRejection.
+    unsafe { out.write(rejection) };
+    1
+}
+
+/// Writes the game so far as a replay file into `out` if it fits in
+/// `capacity` bytes. Always returns the replay's full size: call once with a
+/// null buffer to learn the size, then again with a buffer that large.
+/// `theomachy-headless --replay FILE` plays it back and checks every hash.
+#[no_mangle]
+pub extern "C" fn theo_sim_save_replay(handle: *const TheoSim, out: *mut u8, capacity: u32) -> u32 {
+    let Some(s) = sim(handle) else { return 0 };
+    copy_out(&s.session.replay().to_bytes(), out, capacity)
+}
+
+fn copy_out(bytes: &[u8], out: *mut u8, capacity: u32) -> u32 {
+    if !out.is_null() && bytes.len() <= capacity as usize {
+        // SAFETY: out is non-null with room for `capacity` >= len bytes.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len()) };
+    }
+    bytes.len() as u32
 }
 
 /// Writes a save of the world into `out` if it fits in `capacity` bytes.
@@ -249,16 +334,12 @@ pub extern "C" fn theo_sim_cmd_bless(handle: *mut TheoSim, x: i32, y: i32) {
 #[no_mangle]
 pub extern "C" fn theo_sim_save(handle: *const TheoSim, out: *mut u8, capacity: u32) -> u32 {
     let Some(s) = sim(handle) else { return 0 };
-    let bytes = s.world.save();
-    if !out.is_null() && bytes.len() <= capacity as usize {
-        // SAFETY: out is non-null with room for `capacity` >= len bytes.
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len()) };
-    }
-    bytes.len() as u32
+    copy_out(&s.session.save(), out, capacity)
 }
 
 /// Creates a world from save bytes. Returns null if they are not a valid save
-/// for this build (wrong file, unsupported format version, or damaged).
+/// for this build (wrong file, unsupported format or sim version, or damaged).
+/// The loaded game starts unpaused at speed 1; set the pace again if needed.
 #[no_mangle]
 pub extern "C" fn theo_sim_load(bytes: *const u8, len: u32) -> *mut TheoSim {
     if bytes.is_null() {
@@ -266,8 +347,8 @@ pub extern "C" fn theo_sim_load(bytes: *const u8, len: u32) -> *mut TheoSim {
     }
     // SAFETY: bytes is non-null and points to `len` caller-owned bytes.
     let slice = unsafe { std::slice::from_raw_parts(bytes, len as usize) };
-    match World::load(slice) {
-        Ok(world) => Box::into_raw(Box::new(TheoSim { world })),
+    match Session::load(slice) {
+        Ok(session) => TheoSim::boxed(session),
         Err(_) => std::ptr::null_mut(),
     }
 }
@@ -275,7 +356,7 @@ pub extern "C" fn theo_sim_load(bytes: *const u8, len: u32) -> *mut TheoSim {
 /// Fingerprint of the full simulation state, for desync detection.
 #[no_mangle]
 pub extern "C" fn theo_sim_state_hash(handle: *const TheoSim) -> u64 {
-    sim(handle).map_or(0, |s| s.world.state_hash())
+    sim(handle).map_or(0, |s| s.session.world().state_hash())
 }
 
 #[cfg(test)]
@@ -286,8 +367,9 @@ mod tests {
     #[test]
     fn struct_layouts_match_the_csharp_side() {
         // TheomachyNative.cs relies on these exact sizes.
-        assert_eq!(std::mem::size_of::<TheoStats>(), 56);
+        assert_eq!(std::mem::size_of::<TheoStats>(), 64);
         assert_eq!(std::mem::size_of::<TheoVillager>(), 28);
+        assert_eq!(std::mem::size_of::<TheoRejection>(), 16);
     }
 
     #[test]
@@ -296,8 +378,10 @@ mod tests {
         assert_eq!(theo_sim_advance(null, 1_000_000), 0);
         theo_sim_step(null, 10);
         theo_sim_set_paused(null, 1);
-        theo_sim_cmd_bless(null, 0, 0);
+        theo_sim_cmd_bless(null, 0, 0, 0);
         assert_eq!(theo_sim_get_stats(null, ptr::null_mut()), 0);
+        assert_eq!(theo_sim_last_rejection(null, ptr::null_mut()), 0);
+        assert_eq!(theo_sim_save_replay(null, ptr::null_mut(), 0), 0);
         assert_eq!(theo_sim_copy_terrain(null, ptr::null_mut(), 0), 0);
         theo_sim_destroy(null);
     }
@@ -327,12 +411,32 @@ mod tests {
         let n = theo_sim_copy_villagers(h, villagers.as_mut_ptr(), villagers.len() as u32);
         assert_eq!(n, stats.population);
 
-        theo_sim_cmd_spawn_villager(h, 32, 32);
+        theo_sim_cmd_spawn_villager(h, 0, 32, 32);
         theo_sim_step(h, 1);
         let mut after = TheoStats::default();
         theo_sim_get_stats(h, &mut after);
         assert!(after.population >= stats.population);
+        assert_eq!(after.player_count, 1);
         assert_ne!(theo_sim_state_hash(h), 0);
+
+        // A command from a god who isn't in the match is refused.
+        let mut rejection = TheoRejection::default();
+        assert_eq!(theo_sim_last_rejection(h, &mut rejection), 0);
+        theo_sim_cmd_bless(h, 5, 32, 32);
+        theo_sim_step(h, 1);
+        theo_sim_get_stats(h, &mut after);
+        assert_eq!(after.rejected_commands, 1);
+        assert_eq!(theo_sim_last_rejection(h, &mut rejection), 1);
+        assert_eq!((rejection.player, rejection.reason, rejection.command), (5, 1, 2));
+
+        // The replay plays back to the same hash.
+        let size = theo_sim_save_replay(h, ptr::null_mut(), 0);
+        let mut replay = vec![0u8; size as usize];
+        assert_eq!(theo_sim_save_replay(h, replay.as_mut_ptr(), size), size);
+        let report = theomachy_sim::Replay::from_bytes(&replay).unwrap().play();
+        assert!(report.matches());
+        assert_eq!(report.end_hash, theo_sim_state_hash(h));
+        assert_eq!(theo_sim_version(), SIM_VERSION);
 
         let size = theo_sim_save(h, ptr::null_mut(), 0);
         let mut save = vec![0u8; size as usize];
@@ -344,5 +448,10 @@ mod tests {
 
         theo_sim_destroy(loaded);
         theo_sim_destroy(h);
+
+        let m = theo_sim_create_match(1, 32, 32, 50);
+        theo_sim_get_stats(m, &mut stats);
+        assert_eq!(stats.player_count, 32);
+        theo_sim_destroy(m);
     }
 }

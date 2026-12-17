@@ -19,8 +19,14 @@
   Play time, in any scene, when no `SimulationHost` exists yet. Once real
   scenes exist, place the components in them and Bootstrap steps aside.
 - `SimulationHost` owns the native world. Each frame it passes
-  `Time.unscaledDeltaTime` to the Rust clock and forwards input as commands.
-  It never uses `Time.timeScale`, because speed belongs to the sim.
+  `Time.unscaledDeltaTime` to the Rust clock and forwards input as commands
+  from the local god (`NativeSim.LocalPlayer`, player 0). It never uses
+  `Time.timeScale`, because speed belongs to the sim. Unity never checks
+  whether a command is allowed: the sim refuses it, and the HUD shows
+  `LastRejection`.
+- F6 saves a replay to `<persistentDataPath>/replays/`, and quitting saves
+  `last.threplay` there. `theomachy-headless --replay FILE` checks it.
+- Pause and speed are not in saves: quickload keeps the current pace.
 - The renderers read state through copy functions. `MapRenderer` rebuilds the
   texture only when `MapRevision` changes. `VillagerRenderer` interpolates
   between tiles using `StepPermille` and the clock's tick alpha.

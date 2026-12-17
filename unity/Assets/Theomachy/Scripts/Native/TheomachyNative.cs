@@ -23,11 +23,54 @@ namespace Theomachy.Native
         public uint TicksPerSecond;
         /// <summary>Fraction of the way to the next tick, 0..1000.</summary>
         public uint TickAlphaPermille;
+        /// <summary>Commands the sim has refused since the game began.</summary>
+        public uint RejectedCommands;
+        /// <summary>Gods in the match, 1..32. The local human is player 0.</summary>
+        public uint PlayerCount;
         public byte Speed;
         public byte Paused;
         byte _r0, _r1, _r2, _r3, _r4, _r5;
 
         public bool IsPaused => Paused != 0;
+    }
+
+    public enum RejectReason : byte
+    {
+        UnknownPlayer = 1,
+        OutOfBounds = 2,
+        NotYourVillage = 3,
+        NoLandNearby = 4,
+        NothingToBless = 5,
+        TooLate = 6,
+    }
+
+    public enum CommandKind : byte { SpawnVillager = 1, Bless = 2 }
+
+    /// <summary>A command the sim refused, and why.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TheoRejection
+    {
+        /// <summary>The tick the command was meant for.</summary>
+        public ulong Tick;
+        public uint Seq;
+        public byte Player;
+        public RejectReason Reason;
+        public CommandKind Command;
+        byte _r0;
+
+        public string Describe()
+        {
+            switch (Reason)
+            {
+                case RejectReason.UnknownPlayer: return "no such god";
+                case RejectReason.OutOfBounds: return "target is off the map";
+                case RejectReason.NotYourVillage: return "you have no village to add to";
+                case RejectReason.NoLandNearby: return "no land near the target";
+                case RejectReason.NothingToBless: return "no grass there to bless";
+                case RejectReason.TooLate: return "command arrived too late";
+                default: return "refused";
+            }
+        }
     }
 
     public enum Activity : byte { Idle = 0, Walking = 1, Gathering = 2, Returning = 3 }
@@ -54,7 +97,7 @@ namespace Theomachy.Native
     /// <summary>Raw entry points. Prefer the <see cref="NativeSim"/> wrapper.</summary>
     public static class TheomachyNative
     {
-        public const uint AbiVersion = 2;
+        public const uint AbiVersion = 3;
 
         // Unity resolves this to theomachy_ffi.dll, libtheomachy_ffi.dylib or
         // libtheomachy_ffi.so in Assets/Plugins.
@@ -64,7 +107,13 @@ namespace Theomachy.Native
         public static extern uint theo_abi_version();
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_version();
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr theo_sim_create(ulong seed, uint width, uint height);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr theo_sim_create_match(ulong seed, uint width, uint height, uint aiGods);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void theo_sim_destroy(IntPtr sim);
@@ -103,10 +152,16 @@ namespace Theomachy.Native
         public static extern uint theo_sim_copy_villagers(IntPtr sim, [Out] TheoVillager[] villagers, uint capacity);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern void theo_sim_cmd_spawn_villager(IntPtr sim, int x, int y);
+        public static extern void theo_sim_cmd_spawn_villager(IntPtr sim, byte player, int x, int y);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern void theo_sim_cmd_bless(IntPtr sim, int x, int y);
+        public static extern void theo_sim_cmd_bless(IntPtr sim, byte player, int x, int y);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern byte theo_sim_last_rejection(IntPtr sim, out TheoRejection rejection);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_save_replay(IntPtr sim, [Out] byte[] buffer, uint capacity);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern ulong theo_sim_state_hash(IntPtr sim);
@@ -126,8 +181,16 @@ namespace Theomachy.Native
     {
         IntPtr _handle;
 
-        public NativeSim(ulong seed, int width, int height)
-            : this(CheckAbi(() => TheomachyNative.theo_sim_create(seed, (uint)width, (uint)height)))
+        /// <summary>The local human's seat. Single-player is always player 0.</summary>
+        public const byte LocalPlayer = 0;
+
+        /// <summary>
+        /// A new match: the local human plus <paramref name="aiGods"/> AI gods
+        /// (at most 32 gods in all).
+        /// </summary>
+        public NativeSim(ulong seed, int width, int height, int aiGods = 0)
+            : this(CheckAbi(() => TheomachyNative.theo_sim_create_match(
+                seed, (uint)width, (uint)height, (uint)Math.Max(0, aiGods))))
         {
         }
 
@@ -151,7 +214,26 @@ namespace Theomachy.Native
             return handle == IntPtr.Zero ? null : new NativeSim(handle);
         }
 
-        /// <summary>The whole world as bytes, including the RNG and pending commands.</summary>
+        /// <summary>
+        /// The game so far as a replay file (setup plus every command). Play it
+        /// back with <c>theomachy-headless --replay FILE</c>, which checks every hash.
+        /// </summary>
+        public byte[] SaveReplay()
+        {
+            uint size = TheomachyNative.theo_sim_save_replay(_handle, null, 0);
+            var buffer = new byte[size];
+            TheomachyNative.theo_sim_save_replay(_handle, buffer, size);
+            return buffer;
+        }
+
+        /// <summary>The most recently refused command, if any.</summary>
+        public bool TryGetLastRejection(out TheoRejection rejection) =>
+            TheomachyNative.theo_sim_last_rejection(_handle, out rejection) != 0;
+
+        /// <summary>The rules version this plugin was built with.</summary>
+        public static uint SimVersion => TheomachyNative.theo_sim_version();
+
+        /// <summary>The whole world as bytes, including the RNG, pending commands and replay so far.</summary>
         public byte[] Save()
         {
             uint size = TheomachyNative.theo_sim_save(_handle, null, 0);
@@ -206,8 +288,11 @@ namespace Theomachy.Native
             return (int)TheomachyNative.theo_sim_copy_villagers(_handle, buffer, (uint)buffer.Length);
         }
 
-        public void SpawnVillager(int x, int y) => TheomachyNative.theo_sim_cmd_spawn_villager(_handle, x, y);
-        public void Bless(int x, int y) => TheomachyNative.theo_sim_cmd_bless(_handle, x, y);
+        public void SpawnVillager(int x, int y, byte player = LocalPlayer) =>
+            TheomachyNative.theo_sim_cmd_spawn_villager(_handle, player, x, y);
+
+        public void Bless(int x, int y, byte player = LocalPlayer) =>
+            TheomachyNative.theo_sim_cmd_bless(_handle, player, x, y);
 
         public void Dispose()
         {
