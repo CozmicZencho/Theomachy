@@ -50,7 +50,7 @@ namespace Theomachy.UI
             // Draw above the HUD.
             GUI.depth = -10;
             MenuGui.Begin();
-            MenuGui.Backdrop(0.75f);
+            MenuGui.Backdrop(0.85f);
 
             GUILayout.BeginArea(MenuGui.Column(MenuGui.ButtonWidth, 420));
             GUILayout.Label("Paused", MenuGui.Subtitle, GUILayout.Height(50));

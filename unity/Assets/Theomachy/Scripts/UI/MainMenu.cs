@@ -53,6 +53,7 @@ namespace Theomachy.UI
             // The title gets the full screen width, not the button column's,
             // so it never wraps.
             MenuGui.TitleLabel("THEOMACHY", new Rect(0, column.y, MenuGui.CanvasWidth, 90));
+            GUI.Label(new Rect(0, column.y + 78, MenuGui.CanvasWidth, 30), "War of the Gods", MenuGui.Tagline);
 
             GUILayout.BeginArea(new Rect(column.x, column.y + 120, column.width, column.height - 120));
 

@@ -12,6 +12,10 @@
   `SimulationHost` and `CameraController` at the same time, or it will throw.
 - UI: IMGUI (`SimHud.cs`, `MainMenu.cs`, `PauseMenu.cs`, styled by
   `MenuGui.cs`) for now, as a placeholder until there is a real interface.
+- Visual theme (see `docs/DESIGN.md`): menus and loading screens are
+  **celestial** (`CelestialBackdrop.cs`: generated starfield, nebula, a
+  world's rim below, gold on night blue); the in-game map and HUD are
+  **history** (parchment, ink, manuscript). Follow it for new UI.
 
 ## How it runs
 
