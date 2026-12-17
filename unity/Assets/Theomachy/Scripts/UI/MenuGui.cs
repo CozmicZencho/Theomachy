@@ -38,13 +38,32 @@ namespace Theomachy.UI
 
         public static GUIStyle Title => _title ??= new GUIStyle(GUI.skin.label)
         {
-            fontSize = 56, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter,
+            fontSize = TitleFontSize, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter,
+            wordWrap = false, clipping = TextClipping.Overflow,
             normal = { textColor = new Color(0.95f, 0.85f, 0.55f) },
         };
+
+        const int TitleFontSize = 56;
+
+        /// <summary>
+        /// Draws one line of title text centred in <paramref name="rect"/>,
+        /// shrinking the font if the window is too narrow for it.
+        /// </summary>
+        public static void TitleLabel(string text, Rect rect)
+        {
+            var style = Title;
+            style.fontSize = TitleFontSize;
+            float width = style.CalcSize(new GUIContent(text)).x;
+            float room = rect.width * 0.9f;
+            if (width > room)
+                style.fontSize = Mathf.Max(12, Mathf.FloorToInt(TitleFontSize * room / width));
+            GUI.Label(rect, text, style);
+        }
 
         public static GUIStyle Subtitle => _subtitle ??= new GUIStyle(GUI.skin.label)
         {
             fontSize = 26, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter,
+            wordWrap = false,
             normal = { textColor = new Color(0.9f, 0.9f, 0.95f) },
         };
 

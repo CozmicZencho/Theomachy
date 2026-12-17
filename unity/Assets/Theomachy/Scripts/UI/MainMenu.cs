@@ -49,9 +49,12 @@ namespace Theomachy.UI
 
         void DrawMain()
         {
-            GUILayout.BeginArea(MenuGui.Column(MenuGui.ButtonWidth, 520));
-            GUILayout.Label("THEOMACHY", MenuGui.Title, GUILayout.Height(90));
-            GUILayout.Space(30);
+            var column = MenuGui.Column(MenuGui.ButtonWidth, 520);
+            // The title gets the full screen width, not the button column's,
+            // so it never wraps.
+            MenuGui.TitleLabel("THEOMACHY", new Rect(0, column.y, MenuGui.CanvasWidth, 90));
+
+            GUILayout.BeginArea(new Rect(column.x, column.y + 120, column.width, column.height - 120));
 
             if (MenuGui.BigButton("Single Player")) { _screen = Page.NewGame; _message = null; }
             GUILayout.Space(8);
