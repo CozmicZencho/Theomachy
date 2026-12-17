@@ -22,6 +22,7 @@ pub mod replay;
 pub mod rng;
 pub mod save;
 pub mod session;
+pub mod species;
 
 pub use clock::Clock;
 pub use input::{Input, RejectReason, Rejection};
@@ -31,6 +32,7 @@ pub use replay::{Replay, ReplayError, ReplayReport};
 pub use rng::Rng;
 pub use save::{LoadError, SAVE_FORMAT_VERSION};
 pub use session::Session;
+pub use species::{SpeciesId, SpeciesTraits, SPECIES};
 
 /// The rules version. Two builds with the same `SIM_VERSION` turn the same
 /// setup and inputs into the same game, bit for bit. Saves, replays and (in
@@ -54,9 +56,6 @@ pub const CARRY_CAPACITY: u16 = 5;
 pub const EAT_AT_HUNGER: u16 = 150;
 /// Hunger at which a villager starves.
 pub const STARVE_AT_HUNGER: u16 = 600;
-/// Shortest natural lifespan in ticks; each villager gets a random extra.
-pub const MIN_LIFESPAN: u32 = 6_000;
-pub const LIFESPAN_SPREAD: u32 = 3_000;
 /// How often the village checks whether it can grow.
 pub const GROWTH_INTERVAL: u64 = 40;
 /// Food spent to raise a new villager.
@@ -95,6 +94,7 @@ pub enum Activity {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Villager {
     pub id: u32,
+    pub species: SpeciesId,
     pub x: i32,
     pub y: i32,
     pub activity: Activity,
@@ -152,6 +152,8 @@ impl Stockpile {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Village {
     pub owner: PlayerId,
+    /// The species born here.
+    pub species: SpeciesId,
     pub home: (i32, i32),
     pub stockpile: Stockpile,
     pub housing: u32,
@@ -202,6 +204,7 @@ impl World {
             players,
             village: Village {
                 owner: PlayerId(0),
+                species: SpeciesId::HUMAN,
                 home,
                 stockpile: Stockpile { food: 30, wood: 0, stone: 0 },
                 housing: START_HOUSING,
@@ -306,9 +309,12 @@ impl World {
     fn spawn_villager(&mut self, x: i32, y: i32) {
         let id = self.next_villager_id;
         self.next_villager_id += 1;
-        let lifespan = MIN_LIFESPAN + self.rng.below(LIFESPAN_SPREAD);
+        let species = self.village.species;
+        let traits = species.traits();
+        let lifespan = traits.min_lifespan + self.rng.below(traits.lifespan_spread);
         self.villagers.push(Villager {
             id,
+            species,
             x,
             y,
             activity: Activity::Idle,
@@ -487,6 +493,7 @@ impl World {
         }
         for v in &self.villagers {
             h.u32(v.id);
+            h.u32(v.species.0 as u32);
             h.u32(v.x as u32);
             h.u32(v.y as u32);
             h.u32(v.activity as u32);
@@ -501,6 +508,7 @@ impl World {
         }
         let village = &self.village;
         h.u32(village.owner.0 as u32);
+        h.u32(village.species.0 as u32);
         h.u32(village.home.0 as u32);
         h.u32(village.home.1 as u32);
         h.u32(village.stockpile.food);

@@ -16,6 +16,8 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
     input delay, replay recording, recent rejections.
   - `replay.rs`: replay files (`THRP` magic, format version, `SIM_VERSION`,
     then postcard) and playback with hash checkpoints every 100 ticks.
+  - `species.rs`: `SpeciesId` and the `SPECIES` trait table. Species
+    differences live here as integers; Unity only maps ids to models.
   - `map.rs`: tiles, map generation from integer value noise, and BFS pathfinding.
   - `clock.rs`: turns wall time into ticks (pause and speed).
   - `rng.rs`: `Rng` (ChaCha8) and `hash2`, a stateless coordinate hash for generation.

@@ -27,6 +27,9 @@
 - F6 saves a replay to `<persistentDataPath>/replays/`, and quitting saves
   `last.threplay` there. `theomachy-headless --replay FILE` checks it.
 - Pause and speed are not in saves: quickload keeps the current pace.
+- `TheoVillager.Species` says which species a villager is. Renderers pick a
+  model by it and fall back to a placeholder when a species has no art yet.
+  Species traits live in the sim, never in C#.
 - The renderers read state through copy functions. `MapRenderer` rebuilds the
   texture only when `MapRevision` changes. `VillagerRenderer` interpolates
   between tiles using `StepPermille` and the clock's tick alpha.

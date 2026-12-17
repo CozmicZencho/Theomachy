@@ -91,7 +91,9 @@ namespace Theomachy.Native
         public uint StepPermille;
         public Activity Activity;
         public Carrying Carrying;
-        byte _r0, _r1;
+        /// <summary>Species id (0 human). Pick a model by it; use a placeholder if none.</summary>
+        public byte Species;
+        byte _r0;
     }
 
     /// <summary>Raw entry points. Prefer the <see cref="NativeSim"/> wrapper.</summary>

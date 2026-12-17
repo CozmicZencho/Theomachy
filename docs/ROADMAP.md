@@ -76,7 +76,7 @@ Each pre-1.0 minor version is one playable, tested step:
 
 | Micro | Scope | State |
 | --- | --- | --- |
-| **0.2.1** | Players as data: `PlayerId`, up to 32 gods per match, an empty pantheon slot per god, the village records its owner. | Done |
+| **0.2.1** | Players as data: `PlayerId`, up to 32 gods per match, an empty pantheon slot per god, the village records its owner. Species as data: a `SpeciesId` per villager and village, with a trait table (only Human so far). | Done |
 | **0.2.2** | Stamped inputs `{ tick, player, seq, command }`, applied sorted by `(player, seq)`, and validation in the sim with a reason for every refusal. | Done |
 | **0.2.3** | `Session` owns the clock (pause and speed) and the input queue, outside `World`; saves format 2. | Done |
 | **0.2.4** | `SIM_VERSION`, and one overflow behaviour: `overflow-checks = true` in release, so every build aborts on overflow. | Done |
@@ -92,6 +92,27 @@ Each pre-1.0 minor version is one playable, tested step:
   measured per region once the region map exists (0.3), and applies per tribe
   once tribes exist (0.4). Like every rule, it is computed in the sim from
   game state and tuned with headless.
+
+### Species (humanoid races)
+
+The world will hold several humanoid species, for example lizardfolk,
+beast-folk and green-skinned peoples, each with its own models. Because models
+take far longer than rules, species are **sim data first, art later**:
+
+- Every villager carries a `SpeciesId` (from 0.2.1), and a village or tribe
+  records the species born there. What makes species differ (lifespan today;
+  later size, diet, fertility, preferred terrain, strengths and weaknesses)
+  lives in the `SPECIES` trait table in `core/sim/src/species.rs`, as
+  integers. Adding a species is a new table row plus a `SIM_VERSION` bump.
+- Unity only maps a species id to a model. Until a species has art, it uses a
+  placeholder (a tinted capsule or the human model), so a species can be
+  played and balanced in headless and in Unity long before its models exist.
+- Species names and looks are our own designs, not taken from any book or
+  game.
+
+Suggested order: the second species arrives with tribes (0.4), so different
+tribes can be different species; species traits that matter for AI and war
+arrive with 0.5 and 0.8; real models come whenever art is ready, at any point.
 
 After 1.0: 1.x updates fix bugs and add content (each rules change bumps
 `SIM_VERSION`), while 2.0 work (Phase 2 below) starts on a branch. Public
@@ -242,6 +263,8 @@ keeps possible.
 - Up to **32 players** per match, for now.
 - Versions are **major.minor.micro** (for example 0.2.1); each minor version
   ships as several micro versions.
+- **Species are sim data** (a `SpeciesId` plus a trait table), so art can lag
+  behind with placeholders.
 - **No hard population cap**; an "overpopulated" modifier will penalise
   crowding instead (see the design notes for 0.3 and 0.4).
 

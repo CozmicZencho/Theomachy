@@ -88,7 +88,9 @@ pub struct TheoVillager {
     pub activity: u8,
     /// 0 nothing, 1 food, 2 wood, 3 stone.
     pub carrying: u8,
-    pub _reserved: [u8; 2],
+    /// Species id (0 human). Pick a model by it; use a placeholder if none.
+    pub species: u8,
+    pub _reserved: u8,
 }
 
 fn sim<'a>(handle: *const TheoSim) -> Option<&'a TheoSim> {
@@ -263,7 +265,8 @@ pub extern "C" fn theo_sim_copy_villagers(
             step_permille: v.step_progress_permille(),
             activity: v.activity as u8,
             carrying: v.carrying.map_or(0, |(r, _)| r as u8 + 1),
-            _reserved: [0; 2],
+            species: v.species.0,
+            _reserved: 0,
         };
     }
     n as u32
