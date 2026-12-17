@@ -70,7 +70,7 @@ Each pre-1.0 minor version is one playable, tested step:
 | **0.2** | Phase 0, multiplayer foundations: players and an empty pantheon slot per god, stamped commands, `Session` owning the clock, validation in the sim, replays, `SIM_VERSION`, one overflow behaviour. | Done: a Unity replay reproduced its final hash in headless, and CI plays the golden replay on Windows, macOS and Linux. |
 | **0.3** (done) | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
 | **0.4** (in progress) | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). Tribes decide on their own when and where to settle new regions; gods only influence them (omens). The overpopulated modifier arrives here, per region. A second species. | Two tribes on one map, each following a different god, with ownership shown in Unity. |
-| **0.5** | Milestone 3a, tribe AI: tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. Fights are simple raids; real war comes in 0.11. | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
+| **0.5** | Milestone 3a, tribe AI: tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. Fights are simple raids; real war comes in 0.11. Villager personalities and per-person faith, with conversion to rival gods and settlements breaking away (see Future ideas). | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
 | **0.6** | Milestone 3b, AI rival gods: AI gods issue the same `Command`s a human does. First real versus game: you against AI gods. Also an in-process lockstep test: two `Session`s fed the same inputs stay hash-identical. | You can play and finish a match against 3 or more AI gods. |
 | **0.7** | Milestone 4, full world generation: continents (each a mainland plus its nearby islands, sharing a climate and geography), climate, biomes, rivers, chunked generation, the background simulation tier. | A 32-god-sized world generates identically on every OS and keeps up at speed 5 within the performance budget. |
 | **0.8** | Milestone 5, city building: villages grow into towns and cities, with buildings, districts, roads and specialised jobs, placed by the tribes themselves; gods steer them through visions (see Future ideas). | A tribe left alone for 50,000 ticks grows a town with several kinds of buildings, shown in Unity. |
@@ -119,14 +119,17 @@ system is built and balanced with AI gods using it from the start.
 
 ### Design notes for 0.3 and 0.4
 
-- **No hard population cap.** Housing paces births today, but nothing in the
-  rules should stop a region from growing without limit. Instead, a future
-  **overpopulated** modifier applies negative effects (for example hunger,
-  sickness, unrest or slower work) when too many people crowd one area. It is
-  measured per region: since 0.3.2, `World::region_populations` counts the
-  people in each region, and crowding is people per land tile of a region.
-  The rule itself arrives with tribes (0.4) and applies per tribe too. Like every rule, it is computed in the sim from
-  game state and tuned with headless.
+- **No hard population cap.** Housing paces births, but nothing in the
+  rules stops a region from growing without limit. Instead the
+  **overpopulated** modifier (0.4.3) applies negative effects when too many
+  people crowd one region. Crowding is residents (people whose hearth is
+  there) per 100 land tiles, against the owning species' tolerance (Humans
+  20, Saurans 15), in levels: 0 below it, 1 from 100%, 2 from 150%, 3 from
+  200%. At level L people get hungry faster, work slower, die of sickness
+  with chance L in 400 every 40 ticks, and children cost (1 + L) times the
+  food. Crowding is also what pushes a tribe to settle new land, so the
+  modifier and tribe autonomy together keep growth in check without a cap.
+  Tuned with `headless --regions --tribes`.
 
 ### Future ideas (Cozmic, Dec 2026)
 
@@ -164,6 +167,19 @@ scheduled:
   sim this is a `ContinentId` per island with a climate and terrain profile
   that generation reads. Planned for world generation (0.7), when climate
   and biomes exist; 0.3's islands and regions stay as the layers beneath.
+- **Personalities, faith and conversion (Cozmic, Dec 17; planned for
+  0.5).** Every villager has a personality as integer traits (loyalty,
+  ambition, piety, sociability, boldness; "traitorous" or "opportunist" are
+  names for trait mixes) that drift with what they live through. Faith is
+  per person, toward their tribe's god, rising when the god helps and
+  falling when it stays silent through hard times. Villagers of different
+  tribes or species who meet (gathering on a shared border, later trade)
+  exchange beliefs; a discontented, disloyal person can come to follow a
+  rival god. When enough of a settlement has turned, it breaks away: it
+  joins a tribe of that god or becomes a new tribe taking its region along.
+  So one species can split between gods. All in the sim on the world `Rng`;
+  gods only shift the odds (the autonomy pillar), and tribes may later
+  carry no god at all.
 - **Hero Card (after 1.0).** Clicking a notable NPC opens a card with their
   name, traits, history and deeds. Needs named characters with their own
   state in the sim first; Unity only displays it.

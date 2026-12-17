@@ -46,7 +46,7 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 5;
+pub const SIM_VERSION: u32 = 6;
 
 use serde::{Deserialize, Serialize};
 
@@ -91,6 +91,12 @@ pub const MIN_SETTLERS: u32 = 2;
 /// Random weight in a tribe's choice of where to settle, against about 4 per
 /// resource tile plus 1 per land tile.
 pub const SETTLE_WHIM: u32 = 60;
+/// Overpopulation: a person at crowding level L works only on beats where
+/// `beat % CROWDED_WORK_BEAT >= L`, so level 1 works 4 beats in 5.
+pub const CROWDED_WORK_BEAT: u64 = 5;
+/// Overpopulation: every growth check, each person at crowding level L dies
+/// of sickness with chance L in this.
+pub const SICKNESS_ODDS: u32 = 400;
 /// How long a tribe remembers an omen.
 pub const OMEN_TICKS: u64 = 3_000;
 /// Tiles a blessing reaches in each direction (a 5x5 square).
@@ -182,8 +188,11 @@ impl Stockpile {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stats {
     pub births: u32,
+    /// Every death, including those from crowding.
     pub deaths: u32,
     pub houses: u32,
+    /// Deaths from sickness in overcrowded regions.
+    pub crowding_deaths: u32,
 }
 
 /// Head counts taken from the villager list: people per tribe and residents
@@ -194,6 +203,21 @@ pub struct Census {
     pub tribe_people: Vec<u32>,
     /// Indexed by `RegionId`.
     pub residents: Vec<u32>,
+    /// How overpopulated each region is, 0 (fine) to 3 (packed), indexed by
+    /// `RegionId`. See [`crowding_level`].
+    pub crowding: Vec<u8>,
+}
+
+/// The overpopulated modifier's level for a crowding percent (100 = at the
+/// species' tolerance): 0 below it, 1 from 100, 2 from 150, 3 from 200 on.
+/// There is no cap above that: level 3 only gets worse to live in.
+pub fn crowding_level(percent: u32) -> u8 {
+    match percent {
+        0..=99 => 0,
+        100..=149 => 1,
+        150..=199 => 2,
+        _ => 3,
+    }
 }
 
 /// The whole simulation state and nothing else: no clock, no input queue.
@@ -297,12 +321,25 @@ impl World {
 
     /// People per tribe and residents per region, counted now.
     pub fn census(&self) -> Census {
-        let mut census =
-            Census { tribe_people: vec![0; self.tribes.len()], residents: vec![0; self.map.regions.len()] };
+        let regions = self.map.regions.len();
+        let mut census = Census {
+            tribe_people: vec![0; self.tribes.len()],
+            residents: vec![0; regions],
+            crowding: vec![0; regions],
+        };
         for v in &self.villagers {
             census.tribe_people[v.tribe.0 as usize] += 1;
             if let Some(r) = census.residents.get_mut(v.home.0 as usize) {
                 *r += 1;
+            }
+        }
+        // Everyone living in a region belongs to the tribe that owns it, so
+        // that tribe's species decides how crowded it feels.
+        for (i, owner) in self.region_owner.iter().enumerate() {
+            if let Some(owner) = owner {
+                let species = self.tribes[owner.0 as usize].species;
+                let percent = crowding_percent(census.residents[i], self.map.regions[i].land_tiles, species);
+                census.crowding[i] = crowding_level(percent);
             }
         }
         census
@@ -450,8 +487,14 @@ impl World {
 
     /// Advances one villager by one tick. Returns false if it died.
     fn update_villager(&mut self, v: &mut Villager, census: &Census) -> bool {
+        // Overpopulation: crowded people go hungry sooner and work slower.
+        let crowding = census.crowding.get(v.home.0 as usize).copied().unwrap_or(0) as u64;
+        let beat = self.tick.wrapping_add(v.id as u64);
         v.age += 1;
         v.hunger = v.hunger.saturating_add(1);
+        if crowding > 0 && beat % (4 - crowding) == 0 {
+            v.hunger = v.hunger.saturating_add(1);
+        }
         let stockpile = &mut self.tribes[v.tribe.0 as usize].stockpile;
         if v.hunger >= EAT_AT_HUNGER && stockpile.food > 0 {
             stockpile.food -= 1;
@@ -479,7 +522,9 @@ impl World {
                 }
             }
             Activity::Gathering => {
-                v.work_left = v.work_left.saturating_sub(1);
+                if beat % CROWDED_WORK_BEAT >= crowding {
+                    v.work_left = v.work_left.saturating_sub(1);
+                }
                 if v.work_left == 0 {
                     self.finish_gathering(v);
                 }
@@ -592,6 +637,7 @@ impl World {
     /// raises a child when it has room and food to spare. The child is born
     /// at the tribe's least crowded settlement.
     fn grow_tribes(&mut self) {
+        self.crowding_sickness();
         let census = self.census();
         for t in 0..self.tribes.len() {
             let population = census.tribe_people[t];
@@ -606,7 +652,9 @@ impl World {
             }
             let Some(home) = self.roomiest_settlement(TribeId(t as u32), &census) else { continue };
             let tribe = &mut self.tribes[t];
-            let cost = tribe.species.traits().birth_food_cost;
+            // A child in a crowded place costs more to raise.
+            let crowding = census.crowding[home.region.0 as usize] as u32;
+            let cost = tribe.species.traits().birth_food_cost * (1 + crowding);
             let reserve = population * 2;
             // It takes two: a tribe of one has no children.
             if population >= 2 && population < tribe.housing && tribe.stockpile.food >= cost + reserve {
@@ -614,6 +662,26 @@ impl World {
                 self.spawn_villager(TribeId(t as u32), home.region, home.hearth);
             }
         }
+    }
+
+    /// Sickness spreads where people are packed: each person living in a
+    /// region at crowding level L falls sick and dies with chance
+    /// L in [`SICKNESS_ODDS`].
+    fn crowding_sickness(&mut self) {
+        let census = self.census();
+        if census.crowding.iter().all(|&c| c == 0) {
+            return;
+        }
+        let mut dead = 0;
+        let rng = &mut self.rng;
+        self.villagers.retain(|v| {
+            let level = census.crowding.get(v.home.0 as usize).copied().unwrap_or(0) as u32;
+            let sick = level > 0 && rng.chance(level, SICKNESS_ODDS);
+            dead += sick as u32;
+            !sick
+        });
+        self.stats.deaths += dead;
+        self.stats.crowding_deaths += dead;
     }
 
     /// The tribe's settlement with the fewest residents per land tile; the
@@ -710,6 +778,7 @@ impl World {
         h.u32(self.stats.births);
         h.u32(self.stats.deaths);
         h.u32(self.stats.houses);
+        h.u32(self.stats.crowding_deaths);
         h.0
     }
 }
@@ -1000,6 +1069,67 @@ mod tests {
         ]);
         let reasons: Vec<_> = rejected.iter().map(|r| r.reason).collect();
         assert_eq!(reasons, [RejectReason::NoLandNearby, RejectReason::NoFollowers]);
+    }
+
+    #[test]
+    fn crowding_levels_follow_species_tolerance() {
+        assert_eq!(crowding_level(crowding_percent(19, 100, SpeciesId::HUMAN)), 0);
+        assert_eq!(crowding_level(crowding_percent(20, 100, SpeciesId::HUMAN)), 1);
+        assert_eq!(crowding_level(crowding_percent(30, 100, SpeciesId::HUMAN)), 2);
+        assert_eq!(crowding_level(crowding_percent(1_000, 100, SpeciesId::HUMAN)), 3);
+        // Saurans want more room: the same 20 people crowd them more.
+        assert_eq!(crowding_level(crowding_percent(20, 100, SpeciesId::SAURAN)), 1);
+        assert_eq!(crowding_level(crowding_percent(23, 100, SpeciesId::SAURAN)), 2);
+        assert_eq!(crowding_percent(u32::MAX, 1, SpeciesId::SAURAN), u32::MAX);
+    }
+
+    #[test]
+    fn overcrowding_brings_sickness_but_no_cap() {
+        let mut w = World::new(12, 64, 64);
+        let capital = w.tribes[0].capital().unwrap().clone();
+        let land = w.map.regions[capital.region.0 as usize].land_tiles;
+        // Three times what humans tolerate, all at one hearth.
+        for _ in 0..land * 60 / 100 {
+            w.spawn_villager(TribeId(0), capital.region, capital.hearth);
+        }
+        w.tribes[0].stockpile.food = 100_000;
+        assert_eq!(w.census().crowding[capital.region.0 as usize], 3);
+        run(&mut w, 400);
+        assert!(w.stats.crowding_deaths > 0, "nobody fell sick");
+        assert!(w.population() > 0);
+        // Births still happen: crowding costs food, it never forbids.
+        w.tribes[0].housing = 10_000;
+        let births = w.stats.births;
+        run(&mut w, 400);
+        assert!(w.stats.births > births, "no births at all in a crowded tribe");
+    }
+
+    #[test]
+    fn crowded_people_go_hungry_sooner() {
+        let mut calm = World::new(12, 64, 64);
+        let mut packed = calm.clone();
+        let capital = calm.tribes[0].capital().unwrap().clone();
+        let land = packed.map.regions[capital.region.0 as usize].land_tiles;
+        for _ in 0..land * 60 / 100 {
+            packed.spawn_villager(TribeId(0), capital.region, capital.hearth);
+        }
+        // Compare the same five founders, with no food to eat.
+        for w in [&mut calm, &mut packed] {
+            w.tribes[0].stockpile.food = 0;
+            w.step(&[]);
+        }
+        for id in 1..=STARTING_VILLAGERS {
+            let hunger = |w: &World| w.villagers.iter().find(|v| v.id == id).map(|v| v.hunger);
+            if let (Some(a), Some(b)) = (hunger(&calm), hunger(&packed)) {
+                assert!(b >= a);
+            }
+        }
+        run(&mut calm, 60);
+        run(&mut packed, 60);
+        let total = |w: &World| -> u32 {
+            w.villagers.iter().filter(|v| v.id <= STARTING_VILLAGERS).map(|v| v.hunger as u32).sum()
+        };
+        assert!(total(&packed) > total(&calm));
     }
 
     #[test]

@@ -262,7 +262,8 @@ fn print_map(world: &World) {
 }
 
 /// The region map, one letter per region (cycling through 52 letters), and
-/// the five most crowded regions by people per 100 land tiles.
+/// the five most crowded regions by residents per 100 land tiles, with
+/// their owner and overpopulation level (0-3).
 fn print_regions(world: &World) {
     const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     for y in 0..world.map.height as i32 {
@@ -274,20 +275,28 @@ fn print_regions(world: &World) {
             .collect();
         println!("{row}");
     }
-    let populations = world.region_populations();
-    let mut crowded: Vec<_> = world.map.regions.iter().map(|r| (r, populations[r.id.0 as usize])).collect();
+    let census = world.census();
+    let mut crowded: Vec<_> =
+        world.map.regions.iter().map(|r| (r, census.residents[r.id.0 as usize])).collect();
     crowded.sort_by_key(|&(r, people)| (std::cmp::Reverse(people * 10_000 / r.land_tiles), r.id));
-    println!("{:>6} {:>6} {:>6} {:>6} {:>8}", "region", "island", "tiles", "people", "per 100");
+    println!(
+        "{:>6} {:>6} {:>6} {:>6} {:>8} {:>6} {:>8}",
+        "region", "island", "tiles", "people", "per 100", "owner", "crowding"
+    );
     for (r, people) in crowded.into_iter().take(5) {
+        let owner = world.region_owner[r.id.0 as usize].map_or(String::from("-"), |t| t.0.to_string());
         println!(
-            "{:>6} {:>6} {:>6} {:>6} {:>8}",
+            "{:>6} {:>6} {:>6} {:>6} {:>8} {:>6} {:>8}",
             r.id.0,
             r.island.0,
             r.land_tiles,
             people,
-            people * 100 / r.land_tiles
+            people * 100 / r.land_tiles,
+            owner,
+            census.crowding[r.id.0 as usize]
         );
     }
+    println!("deaths from crowding {}", world.stats.crowding_deaths);
 }
 
 fn parse_args() -> Options {
