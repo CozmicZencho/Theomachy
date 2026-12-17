@@ -3,6 +3,7 @@
 //! Generation uses integer value noise only, so the same seed builds the same
 //! map on every machine.
 
+use crate::region::{Region, RegionId};
 use crate::rng::hash2;
 use serde::{Deserialize, Serialize};
 
@@ -90,6 +91,10 @@ pub struct Map {
     pub islands: Vec<Island>,
     /// The island of each tile, row by row; `IslandId::NONE` for water.
     pub tile_island: Vec<IslandId>,
+    /// Every region (province), indexed by `RegionId`. Fixed at generation.
+    pub regions: Vec<Region>,
+    /// The region of each tile, row by row; `RegionId::NONE` for water.
+    pub tile_region: Vec<RegionId>,
 }
 
 impl Map {
@@ -107,8 +112,21 @@ impl Map {
                 tiles.push(Tile { terrain, amount: full_amount(terrain) });
             }
         }
-        let mut map = Map { width, height, tiles, revision: 0, islands: Vec::new(), tile_island: Vec::new() };
+        let mut map = Map {
+            width,
+            height,
+            tiles,
+            revision: 0,
+            islands: Vec::new(),
+            tile_island: Vec::new(),
+            regions: Vec::new(),
+            tile_region: Vec::new(),
+        };
+        // Islands and regions are labelled over the whole map once its
+        // terrain exists. Chunked generation (0.7) will need them derived
+        // per chunk, or from coarser structure that is itself per tile.
         map.label_islands();
+        map.build_regions(seed);
         map
     }
 
