@@ -14,14 +14,15 @@
 //! (a field added, removed, reordered or retyped). Old saves then fail with
 //! [`LoadError::UnsupportedVersion`] instead of decoding into garbage, and a
 //! migration can be added for that version here. Saves from another
-//! `SIM_VERSION` are refused too until save migrations exist (planned for 0.9).
+//! `SIM_VERSION` are refused too until save migrations exist (planned for
+//! the release candidate, 0.14).
 
 use crate::{Input, PlayerId, Replay, Session, World, SIM_VERSION};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const SAVE_MAGIC: [u8; 4] = *b"THEO";
-pub const SAVE_FORMAT_VERSION: u16 = 2;
+pub const SAVE_FORMAT_VERSION: u16 = 3;
 const HEADER_LEN: usize = 10;
 
 #[derive(Debug, PartialEq, Eq)]

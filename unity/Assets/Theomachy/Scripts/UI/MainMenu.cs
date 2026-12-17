@@ -14,9 +14,9 @@ namespace Theomachy.UI
         /// <summary>Map sizes offered on the new-game screen (square, in tiles).</summary>
         static readonly (string Name, int Tiles)[] MapSizes =
         {
-            ("Small", 48), ("Medium", 64), ("Large", 128), ("Huge", 256),
+            ("Small", 64), ("Medium", 96), ("Large", 128), ("Huge", 256),
         };
-        const int DefaultMapSize = 1; // Medium, the size the prototype always used
+        const int DefaultMapSize = 1; // Medium: room for several islands (0.3)
 
         Page _screen = Page.Main;
         string _seedText = "12345";

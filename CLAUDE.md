@@ -91,6 +91,13 @@ Milestones, in order:
 3. AI NPCs: tribe-level decisions, kept inside the deterministic sim.
 4. Full world generation: continents, climate, chunked generation, and a
    background simulation tier.
+5. City building: villages grow into towns and cities.
+6. Scientific advancement: knowledge and eras per people.
+7. Communities and nations: tribes join into larger polities.
+8. War between tribes, communities and nations.
+
+Minor versions count past 9 (0.10, 0.11, ...); AI rival gods come early
+(0.6) so every later system is built with them in play.
 
 `docs/DESIGN.md` has the reasoning behind each design idea and the crate
 choices: `rand_chacha`, `serde`, and `postcard` rather than bincode, which is

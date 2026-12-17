@@ -18,7 +18,13 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
     then postcard) and playback with hash checkpoints every 100 ticks.
   - `species.rs`: `SpeciesId` and the `SPECIES` trait table. Species
     differences live here as integers; Unity only maps ids to models.
-  - `map.rs`: tiles, map generation from integer value noise, and BFS pathfinding.
+  - `map.rs`: tiles, island generation from integer value noise (each tile a
+    pure function of seed, coordinates and map size), island labels, and BFS
+    pathfinding.
+  - `region.rs`: the region (province) id map: `RegionId` per land tile,
+    the `Region` table (island, size, centre, neighbours), built once at
+    generation. Regions never span islands. `World::region_populations`
+    counts people per region, the input to the planned overcrowding rule.
   - `clock.rs`: turns wall time into ticks (pause and speed).
   - `rng.rs`: `Rng` (ChaCha8) and `hash2`, a stateless coordinate hash for generation.
   - `save.rs`: versioned saves of a `Session` (`THEO` magic, a `u16` format

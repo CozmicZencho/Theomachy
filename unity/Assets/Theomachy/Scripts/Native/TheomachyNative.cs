@@ -96,10 +96,32 @@ namespace Theomachy.Native
         byte _r0;
     }
 
+    /// <summary>
+    /// One region (province). Regions are fixed when the map is generated;
+    /// only <see cref="Population"/> changes as the game runs.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TheoRegion
+    {
+        public uint Id;
+        public uint Island;
+        public uint LandTiles;
+        /// <summary>Villagers standing in the region right now.</summary>
+        public uint Population;
+        /// <summary>The tile nearest the region's middle, for labels.</summary>
+        public int CenterX;
+        public int CenterY;
+        /// <summary>Regions sharing a land border with this one.</summary>
+        public uint NeighbourCount;
+    }
+
     /// <summary>Raw entry points. Prefer the <see cref="NativeSim"/> wrapper.</summary>
     public static class TheomachyNative
     {
-        public const uint AbiVersion = 3;
+        public const uint AbiVersion = 4;
+
+        /// <summary>Region id stored for water tiles, which belong to no region.</summary>
+        public const uint NoRegion = 0xFFFFFFFF;
 
         // Unity resolves this to theomachy_ffi.dll, libtheomachy_ffi.dylib or
         // libtheomachy_ffi.so in Assets/Plugins.
@@ -149,6 +171,18 @@ namespace Theomachy.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern uint theo_sim_copy_terrain(IntPtr sim, [Out] byte[] terrain, uint capacity);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_island_count(IntPtr sim);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_region_count(IntPtr sim);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_copy_tile_regions(IntPtr sim, [Out] uint[] regions, uint capacity);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_copy_regions(IntPtr sim, [Out] TheoRegion[] regions, uint capacity);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern uint theo_sim_copy_villagers(IntPtr sim, [Out] TheoVillager[] villagers, uint capacity);
@@ -278,6 +312,28 @@ namespace Theomachy.Native
         /// <summary>Fills <paramref name="buffer"/> (Width * Height bytes) with terrain.</summary>
         public void CopyTerrain(byte[] buffer) =>
             TheomachyNative.theo_sim_copy_terrain(_handle, buffer, (uint)buffer.Length);
+
+        public int IslandCount => (int)TheomachyNative.theo_sim_island_count(_handle);
+        public int RegionCount => (int)TheomachyNative.theo_sim_region_count(_handle);
+
+        /// <summary>
+        /// Fills <paramref name="buffer"/> (Width * Height values) with each tile's
+        /// region id, or <see cref="TheomachyNative.NoRegion"/> for water. Regions
+        /// never change after generation, so copy this once per world.
+        /// </summary>
+        public void CopyTileRegions(uint[] buffer) =>
+            TheomachyNative.theo_sim_copy_tile_regions(_handle, buffer, (uint)buffer.Length);
+
+        /// <summary>
+        /// Copies every region, in id order, into <paramref name="buffer"/>,
+        /// growing it if needed. Returns how many entries are valid.
+        /// </summary>
+        public int CopyRegions(ref TheoRegion[] buffer)
+        {
+            int count = RegionCount;
+            if (buffer == null || buffer.Length < count) buffer = new TheoRegion[count];
+            return (int)TheomachyNative.theo_sim_copy_regions(_handle, buffer, (uint)buffer.Length);
+        }
 
         /// <summary>
         /// Copies villagers into <paramref name="buffer"/>, growing it if needed.

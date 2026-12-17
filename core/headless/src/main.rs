@@ -9,12 +9,15 @@
 //!
 //! Usage:
 //!   theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N]
-//!                      [--scripted] [--record FILE] [--map]
-//!   theomachy-headless --replay FILE [--map]
+//!                      [--scripted] [--record FILE] [--map] [--regions]
+//!   theomachy-headless --replay FILE [--map] [--regions]
 //!
 //! `--scripted` makes every god issue a few commands on a fixed schedule, so
 //! a recording exercises inputs, ordering and validation. `--replay` plays a
 //! replay file and exits with status 1 if any hash differs from the recording.
+//! `--regions` prints the region map (one letter per region, cycling) and the
+//! most crowded regions at the end, for tuning the planned overpopulation
+//! modifier.
 
 use theomachy_sim::rng::Rng;
 use theomachy_sim::{Command, GameSetup, PlayerId, Replay, Session, Terrain, World, SIM_VERSION};
@@ -31,12 +34,13 @@ struct Options {
     record: Option<String>,
     replay: Option<String>,
     show_map: bool,
+    show_regions: bool,
 }
 
 fn main() {
     let opts = parse_args();
     if let Some(path) = &opts.replay {
-        play_replay(path, opts.show_map);
+        play_replay(path, opts.show_map, opts.show_regions);
     } else {
         run(&opts);
     }
@@ -47,10 +51,12 @@ fn run(opts: &Options) {
     let mut session = Session::new(setup);
     let world = session.world();
     println!(
-        "sim version {SIM_VERSION}, seed {}, {}x{} map, {} god(s), home at {:?}",
+        "sim version {SIM_VERSION}, seed {}, {}x{} map, {} island(s), {} region(s), {} god(s), home at {:?}",
         opts.seed,
         world.map.width,
         world.map.height,
+        world.map.islands.len(),
+        world.map.regions.len(),
         world.players.len(),
         world.village.home
     );
@@ -79,6 +85,9 @@ fn run(opts: &Options) {
     if opts.show_map {
         print_map(session.world());
     }
+    if opts.show_regions {
+        print_regions(session.world());
+    }
 }
 
 /// Every god blesses a random tile; the village's owner also creates a
@@ -97,7 +106,7 @@ fn issue_scripted_commands(session: &mut Session, rng: &mut Rng) {
     }
 }
 
-fn play_replay(path: &str, show_map: bool) {
+fn play_replay(path: &str, show_map: bool, show_regions: bool) {
     let bytes = std::fs::read(path).unwrap_or_else(|e| fail(&format!("cannot read {path}: {e}")));
     let replay = Replay::from_bytes(&bytes).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
     let s = &replay.setup;
@@ -118,7 +127,7 @@ fn play_replay(path: &str, show_map: bool) {
         if world.tick % report_every == 0 {
             print_row(world);
         }
-        if show_map && world.tick == replay.end_tick {
+        if (show_map || show_regions) && world.tick == replay.end_tick {
             last = Some(world.clone());
         }
     });
@@ -127,7 +136,12 @@ fn play_replay(path: &str, show_map: bool) {
         report.checkpoints_checked, report.rejected_inputs, report.end_hash
     );
     if let Some(world) = last {
-        print_map(&world);
+        if show_map {
+            print_map(&world);
+        }
+        if show_regions {
+            print_regions(&world);
+        }
     }
     match report.first_divergence {
         None => println!("OK: replay matches the recording"),
@@ -187,6 +201,35 @@ fn print_map(world: &World) {
     }
 }
 
+/// The region map, one letter per region (cycling through 52 letters), and
+/// the five most crowded regions by people per 100 land tiles.
+fn print_regions(world: &World) {
+    const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    for y in 0..world.map.height as i32 {
+        let row: String = (0..world.map.width as i32)
+            .map(|x| match world.map.region_at(x, y) {
+                Some(r) => LETTERS[r.0 as usize % LETTERS.len()] as char,
+                None => '~',
+            })
+            .collect();
+        println!("{row}");
+    }
+    let populations = world.region_populations();
+    let mut crowded: Vec<_> = world.map.regions.iter().map(|r| (r, populations[r.id.0 as usize])).collect();
+    crowded.sort_by_key(|&(r, people)| (std::cmp::Reverse(people * 10_000 / r.land_tiles), r.id));
+    println!("{:>6} {:>6} {:>6} {:>6} {:>8}", "region", "island", "tiles", "people", "per 100");
+    for (r, people) in crowded.into_iter().take(5) {
+        println!(
+            "{:>6} {:>6} {:>6} {:>6} {:>8}",
+            r.id.0,
+            r.island.0,
+            r.land_tiles,
+            people,
+            people * 100 / r.land_tiles
+        );
+    }
+}
+
 fn parse_args() -> Options {
     let mut opts = Options {
         seed: 12345,
@@ -197,6 +240,7 @@ fn parse_args() -> Options {
         record: None,
         replay: None,
         show_map: false,
+        show_regions: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -208,6 +252,7 @@ fn parse_args() -> Options {
             "--ai-gods" => opts.ai_gods = number() as usize,
             "--scripted" => opts.scripted = true,
             "--map" => opts.show_map = true,
+            "--regions" => opts.show_regions = true,
             "--record" => opts.record = Some(args.next().unwrap_or_else(|| usage())),
             "--replay" => opts.replay = Some(args.next().unwrap_or_else(|| usage())),
             _ => usage(),
@@ -223,8 +268,8 @@ fn fail(message: &str) -> ! {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N] [--scripted] [--record FILE] [--map]\n       \
-         theomachy-headless --replay FILE [--map]"
+        "usage: theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N] [--scripted] [--record FILE] [--map] [--regions]\n       \
+         theomachy-headless --replay FILE [--map] [--regions]"
     );
     std::process::exit(2);
 }

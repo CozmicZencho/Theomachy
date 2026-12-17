@@ -18,6 +18,7 @@ pub mod clock;
 pub mod input;
 pub mod map;
 pub mod player;
+pub mod region;
 pub mod replay;
 pub mod rng;
 pub mod save;
@@ -26,8 +27,9 @@ pub mod species;
 
 pub use clock::Clock;
 pub use input::{Input, RejectReason, Rejection};
-pub use map::{Map, Resource, Terrain, Tile};
+pub use map::{Island, IslandId, Map, Resource, Terrain, Tile};
 pub use player::{GameSetup, PantheonId, Player, PlayerId, PlayerKind, PlayerSetup, MAX_PLAYERS};
+pub use region::{Region, RegionId};
 pub use replay::{Replay, ReplayError, ReplayReport};
 pub use rng::Rng;
 pub use save::{LoadError, SAVE_FORMAT_VERSION};
@@ -42,7 +44,7 @@ pub use species::{SpeciesId, SpeciesTraits, SPECIES};
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 1;
+pub const SIM_VERSION: u32 = 3;
 
 use serde::{Deserialize, Serialize};
 
@@ -191,8 +193,9 @@ impl World {
     pub fn from_setup(setup: &GameSetup) -> Self {
         let seed = setup.seed;
         let map = Map::generate(seed, setup.width, setup.height);
+        // The village starts in the middle of the largest island.
         let center = (map.width as i32 / 2, map.height as i32 / 2);
-        let home = map.nearest_walkable(center.0, center.1).unwrap_or(center);
+        let home = map.largest_island().map_or(center, |island| island.center);
         let players = (0u8..)
             .zip(setup.seats())
             .map(|(i, seat)| Player { id: PlayerId(i), kind: seat.kind, pantheon: None })
@@ -227,6 +230,20 @@ impl World {
 
     pub fn player(&self, id: PlayerId) -> Option<&Player> {
         self.players.get(id.0 as usize)
+    }
+
+    /// People living in each region, indexed by `RegionId`, counted from
+    /// where every villager stands right now. Crowding (people per land
+    /// tile of a region) is what the planned "overpopulated" modifier will
+    /// read; it is not a rule yet.
+    pub fn region_populations(&self) -> Vec<u32> {
+        let mut counts = vec![0u32; self.map.regions.len()];
+        for v in &self.villagers {
+            if let Some(r) = self.map.region_at(v.x, v.y) {
+                counts[r.0 as usize] += 1;
+            }
+        }
+        counts
     }
 
     /// Runs exactly one simulation tick. `inputs` are the inputs scheduled for
@@ -490,6 +507,16 @@ impl World {
         for t in &self.map.tiles {
             h.u32(t.terrain as u32);
             h.u32(t.amount as u32);
+        }
+        h.u32(self.map.islands.len() as u32);
+        for island in &self.map.islands {
+            h.u32(island.land_tiles);
+            h.u32(island.center.0 as u32);
+            h.u32(island.center.1 as u32);
+        }
+        h.u32(self.map.regions.len() as u32);
+        for r in &self.map.tile_region {
+            h.u32(r.0);
         }
         for v in &self.villagers {
             h.u32(v.id);

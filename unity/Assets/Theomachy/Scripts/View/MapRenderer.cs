@@ -1,5 +1,9 @@
-// Draws the terrain as one texture on a quad, one pixel per tile.
-// Rebuilds only when the simulation reports a terrain change.
+// Draws the map as one texture on a quad, PixelsPerTile pixels across each
+// tile so region borders can be thin lines inside the edge tiles.
+// Three views, cycled with R: plain terrain, regions (each region tinted its
+// own colour, with borders) and islands (each island tinted, with coasts).
+// Rebuilds only when the terrain, the world or the view changes. Colours are
+// presentation only; region ids and borders all come from the sim.
 
 using Theomachy.Native;
 using Theomachy.Simulation;
@@ -7,9 +11,14 @@ using UnityEngine;
 
 namespace Theomachy.View
 {
+    public enum MapView { Terrain, Regions, Islands }
+
     [RequireComponent(typeof(SimulationHost))]
     public sealed class MapRenderer : MonoBehaviour
     {
+        /// <summary>Texture pixels along each side of a tile.</summary>
+        const int PixelsPerTile = 4;
+
         static readonly Color32[] Palette =
         {
             new Color32(40, 90, 160, 255),   // Water
@@ -19,12 +28,21 @@ namespace Theomachy.View
             new Color32(150, 60, 120, 255),  // Berries
         };
 
+        static readonly Color32 BorderColour = new Color32(25, 20, 15, 255);
+
+        [Tooltip("How strongly region and island colours tint the terrain, 0..1.")]
+        [Range(0f, 1f)] public float tint = 0.5f;
+
+        public MapView View { get; private set; } = MapView.Regions;
+
         SimulationHost _host;
         Texture2D _texture;
         byte[] _terrain;
         Color32[] _pixels;
         uint _shownRevision;
         NativeSim _shownSim;
+        MapView _shownView;
+        int _width, _height;
         Material _material;
 
         void Start()
@@ -33,9 +51,11 @@ namespace Theomachy.View
             var sim = _host.Sim;
             if (sim == null) return;
 
-            _terrain = new byte[sim.Width * sim.Height];
-            _pixels = new Color32[_terrain.Length];
-            _texture = new Texture2D(sim.Width, sim.Height, TextureFormat.RGBA32, false)
+            _width = sim.Width;
+            _height = sim.Height;
+            _terrain = new byte[_width * _height];
+            _pixels = new Color32[_terrain.Length * PixelsPerTile * PixelsPerTile];
+            _texture = new Texture2D(_width * PixelsPerTile, _height * PixelsPerTile, TextureFormat.RGBA32, false)
             {
                 filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Clamp,
@@ -46,8 +66,8 @@ namespace Theomachy.View
             Destroy(quad.GetComponent<Collider>());
             quad.transform.SetParent(transform, false);
             // Tile (x, y) covers world [x, x+1) x [y, y+1).
-            quad.transform.localPosition = new Vector3(sim.Width / 2f, sim.Height / 2f, 1f);
-            quad.transform.localScale = new Vector3(sim.Width, sim.Height, 1f);
+            quad.transform.localPosition = new Vector3(_width / 2f, _height / 2f, 1f);
+            quad.transform.localScale = new Vector3(_width, _height, 1f);
             _material = new Material(ShaderLookup.UnlitTinted()) { mainTexture = _texture };
             quad.GetComponent<MeshRenderer>().sharedMaterial = _material;
         }
@@ -59,23 +79,91 @@ namespace Theomachy.View
             if (_material != null) Destroy(_material);
         }
 
+        void Update()
+        {
+            if (_host != null && !_host.InputBlocked && Input.GetKeyDown(KeyCode.R))
+                View = (MapView)(((int)View + 1) % 3);
+        }
+
         void LateUpdate()
         {
             var sim = _host.Sim;
             if (sim == null || _texture == null) return;
+            if (sim.Width != _width || sim.Height != _height) return; // size changes need a new texture
             uint revision = sim.MapRevision;
             // A quickload swaps in a new world, whose revision may happen to match.
-            if (sim == _shownSim && revision == _shownRevision) return;
-            if (sim.Width * sim.Height != _terrain.Length) return; // size changes need a new texture
+            if (sim == _shownSim && revision == _shownRevision && View == _shownView) return;
+            uint[] regions = _host.RegionsSource == sim ? _host.TileRegions : null;
+            if (View != MapView.Terrain && regions == null) return; // region data arrives next frame
             _shownSim = sim;
             _shownRevision = revision;
+            _shownView = View;
 
             sim.CopyTerrain(_terrain);
-            for (int i = 0; i < _terrain.Length; i++)
-                _pixels[i] = _terrain[i] < Palette.Length ? Palette[_terrain[i]] : new Color32(255, 0, 255, 255);
+            Redraw(regions);
+        }
+
+        void Redraw(uint[] regions)
+        {
+            var hostRegions = _host.Regions;
+            int texWidth = _width * PixelsPerTile;
+            for (int y = 0; y < _height; y++)
+            {
+                for (int x = 0; x < _width; x++)
+                {
+                    int i = y * _width + x;
+                    byte t = _terrain[i];
+                    Color32 colour = t < Palette.Length ? Palette[t] : new Color32(255, 0, 255, 255);
+
+                    // The id whose areas this view outlines: region or island.
+                    uint area = TheomachyNative.NoRegion;
+                    if (View != MapView.Terrain && regions[i] != TheomachyNative.NoRegion)
+                    {
+                        area = regions[i];
+                        if (View == MapView.Islands && hostRegions != null && area < hostRegions.Length)
+                            area = hostRegions[area].Island;
+                        colour = Color32.Lerp(colour, AreaColour(area, View), tint);
+                    }
+
+                    // Which edges of this tile face a different area of land.
+                    bool left = area != TheomachyNative.NoRegion && Differs(regions, hostRegions, area, x - 1, y);
+                    bool right = area != TheomachyNative.NoRegion && Differs(regions, hostRegions, area, x + 1, y);
+                    bool down = area != TheomachyNative.NoRegion && Differs(regions, hostRegions, area, x, y - 1);
+                    bool up = area != TheomachyNative.NoRegion && Differs(regions, hostRegions, area, x, y + 1);
+
+                    for (int py = 0; py < PixelsPerTile; py++)
+                    {
+                        int row = (y * PixelsPerTile + py) * texWidth + x * PixelsPerTile;
+                        for (int px = 0; px < PixelsPerTile; px++)
+                        {
+                            bool border = (left && px == 0) || (right && px == PixelsPerTile - 1) ||
+                                          (down && py == 0) || (up && py == PixelsPerTile - 1);
+                            _pixels[row + px] = border ? BorderColour : colour;
+                        }
+                    }
+                }
+            }
             // Both the simulation and Texture2D store rows from y = 0 upward.
             _texture.SetPixels32(_pixels);
             _texture.Apply(false);
+        }
+
+        /// <summary>True if (x, y) is land in a different area than <paramref name="area"/>.</summary>
+        bool Differs(uint[] regions, TheoRegion[] hostRegions, uint area, int x, int y)
+        {
+            if (x < 0 || y < 0 || x >= _width || y >= _height) return false;
+            uint other = regions[y * _width + x];
+            if (other == TheomachyNative.NoRegion) return false; // coast: the sea shows it already
+            if (View == MapView.Islands && hostRegions != null && other < hostRegions.Length)
+                other = hostRegions[other].Island;
+            return other != area;
+        }
+
+        /// <summary>A stable, well-spread colour per id (golden-ratio hues).</summary>
+        static Color32 AreaColour(uint id, MapView view)
+        {
+            float hue = (id * 0.618034f + (view == MapView.Islands ? 0.3f : 0f)) % 1f;
+            return Color.HSVToRGB(hue, 0.65f, 0.95f);
         }
     }
 }
