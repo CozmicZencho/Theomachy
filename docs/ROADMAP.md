@@ -69,7 +69,7 @@ Each pre-1.0 minor version is one playable, tested step:
 | **0.1** | Starter: one island, villagers gather and build, Bless and Spawn, pause/speed, versioned saves, Unity renders it. | Done. |
 | **0.2** | Phase 0, multiplayer foundations: players and an empty pantheon slot per god, stamped commands, `Session` owning the clock, validation in the sim, replays, `SIM_VERSION`, one overflow behaviour. | Done: a Unity replay reproduced its final hash in headless, and CI plays the golden replay on Windows, macOS and Linux. |
 | **0.3** (done) | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
-| **0.4** (next) | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). The overpopulated modifier arrives here, per region. A second species. | Two tribes on one map, each following a different god, with ownership shown in Unity. |
+| **0.4** (in progress) | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). Tribes decide on their own when and where to settle new regions; gods only influence them (omens). The overpopulated modifier arrives here, per region. A second species. | Two tribes on one map, each following a different god, with ownership shown in Unity. |
 | **0.5** | Milestone 3a, tribe AI: tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. Fights are simple raids; real war comes in 0.11. | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
 | **0.6** | Milestone 3b, AI rival gods: AI gods issue the same `Command`s a human does. First real versus game: you against AI gods. Also an in-process lockstep test: two `Session`s fed the same inputs stay hash-identical. | You can play and finish a match against 3 or more AI gods. |
 | **0.7** | Milestone 4, full world generation: continents (each a mainland plus its nearby islands, sharing a climate and geography), climate, biomes, rivers, chunked generation, the background simulation tier. | A 32-god-sized world generates identically on every OS and keeps up at speed 5 within the performance budget. |
@@ -106,6 +106,16 @@ system is built and balanced with AI gods using it from the start.
 | **0.3.2** | Region (province) id map: a `RegionId` per land tile, regions of about 100 tiles that never span islands, a region table (island, size, centre, neighbours), and people per region for the overpopulated modifier. `headless --regions`. | Done |
 | **0.3.3** | Regions in Unity: ABI 4 exports region ids and the region table; the map draws region colours and borders (R cycles terrain, regions, islands); the HUD shows the region under the mouse. | Done |
 | **0.3.4** | Check in the Unity 6.7 editor: regions visible, and a replay saved in Unity matches in headless. CI's golden replay covers "same islands and regions on every OS". That meets the 0.3 "done when". | Done (Dec 17 2026: regions shown in Unity, and a Unity replay matched in headless) |
+
+### 0.4 in micro versions
+
+| Micro | Scope | State |
+| --- | --- | --- |
+| **0.4.1** | Tribes as data: the single village becomes `World::tribes`, one tribe per god at start, placed far apart (farthest-point over regions, first on the largest island). Each tribe has a patron god, a species, its own stockpile and housing, and settlements (one per owned region, each with a hearth). `World::region_owner` per region. Villagers belong to a tribe and live at one of its hearths, and never gather in another tribe's regions. A second species, the Sauran, with its own lifespan, birth cost and crowding tolerance; tribes alternate species. Spawn only works on land your tribes own. | Done |
+| **0.4.2** | Tribe autonomy: every 100 ticks each tribe looks at its own crowding, food, wood and temperament (boldness, devotion) and may settle a neighbouring free region, sending a third of its most crowded settlement there. A new divine power, **Omen** (a sign over a region): each tribe following that god heeds it or not, by its devotion, and a heeding tribe expands toward that region even when not crowded. `headless --tribes`. | Done |
+| **0.4.3** | Overpopulation, per region, no hard cap: crowding is residents per 100 land tiles against the species' tolerance, in levels 0 to 3. Crowded people get hungry faster, work slower and fall sick, births there cost more food, and crowding is what pushes tribes to expand. | Done |
+| **0.4.4** | Tribes in Unity: ABI 5 exports tribes, region owners and each villager's tribe; a Tribes map view (the default; R cycles tribes, regions, islands, terrain), hearth markers and villagers in tribe colours, Saurans drawn as diamonds, a tribe panel in the HUD, O sends an omen, and the new-game screen picks how many rival gods (default 1). | Done |
+| **0.4.5** | Check in the Unity 6.7 editor: two tribes following different gods, ownership shown, a replay saved in Unity matches in headless. That meets the 0.4 "done when". | Next (Cozmic) |
 
 ### Design notes for 0.3 and 0.4
 
@@ -230,6 +240,10 @@ full world generation → city building → scientific advancement →
 communities and nations → war.** Each milestone keeps these multiplayer
 rules:
 
+- **NPC autonomy (design pillar, `docs/DESIGN.md`).** Tribes and people
+  make their own choices from their own state; the world keeps living away
+  from the player. A god only influences (powers, omens, visions) and is
+  never a character in the world. No command ever orders a tribe directly.
 - Anything a god does is a `Command` from a `PlayerId`, including AI gods.
   An AI god is "a player whose commands come from code inside the sim", so
   in 2.0 swapping an AI god for a human changes nothing in the rules.
@@ -332,8 +346,11 @@ keeps possible.
   ships as several micro versions.
 - **Species are sim data** (a `SpeciesId` plus a trait table), so art can lag
   behind with placeholders.
-- **No hard population cap**; an "overpopulated" modifier will penalise
-  crowding instead (see the design notes for 0.3 and 0.4).
+- **No hard population cap**; an "overpopulated" modifier penalises
+  crowding instead (see the design notes for 0.3 and 0.4; built in 0.4.3).
+- **NPC autonomy** (Cozmic, Dec 17 2026): like Kenshi's world, NPCs and
+  tribes act on their own and things happen away from the player, but the
+  player is a god rather than a character, and only influences.
 
 ## Open questions
 

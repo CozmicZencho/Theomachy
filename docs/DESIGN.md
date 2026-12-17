@@ -8,6 +8,41 @@ The one rule behind most of this: **the Rust simulation decides what happens;
 Unity only decides how it looks.** Anything that depends on the camera, the
 frame rate or the player's machine must never feed back into the simulation.
 
+## Design pillar: the world lives on its own — agreed Dec 2026
+
+Theomachy borrows one idea from open-world sandbox RPGs such as Kenshi: the
+world is driven by its own people. Their NPCs act on their own and things
+happen whether or not the player is watching. The difference is that in
+Theomachy **the player is not a character at all**. The player is a god:
+never in the world, never giving orders, only influencing it.
+
+What that means for every system:
+
+- **NPCs and tribes choose for themselves.** Where to gather, when to build,
+  when to settle a new region, who to follow and later who to fight are
+  decisions the sim makes for each tribe and person, from their own state,
+  needs and temperament. No `Command` ever says "tribe, do X".
+- **Gods influence, they don't control.** Divine powers change the world
+  (bless the land, create a person) or send signs (omens, later visions and
+  dreams). A tribe weighs a sign against its own needs and temperament and
+  may ignore it. A devout tribe usually heeds; a proud one may not.
+- **Things happen away from the player.** The whole world simulates at full
+  fidelity wherever the camera is (the hard rule on tiers already requires
+  this). A tribe on the far side of the map grows, starves or expands while
+  you look elsewhere, and the player learns about it afterwards.
+- **Tribes don't need a god to act.** A tribe follows a god (its patron),
+  but a god with no commands (an AI seat that does nothing yet, or an idle
+  human) still has a living tribe. AI gods (0.6) add influence; they are not
+  what makes tribes move.
+- **Imperfect, readable choices.** Decisions use the world `Rng` for
+  variety, but they come from state the UI can show (crowding, food,
+  temperament, a heeded or ignored omen), so a player can see why a tribe did
+  what it did.
+
+Since 0.4, tribes already follow this: each one decides on its own when it is
+crowded enough or bold enough to settle a neighbouring region, and which one,
+and a god's only lever is an omen the tribe may heed or ignore.
+
 ## The ideas
 
 ### Unity UI + Rust backend — in place
@@ -104,7 +139,8 @@ in Unity, both are presentation only and never feed the sim.
 1. **Islands on the map.** One island exists today. Next: several islands and
    the region id map, which the rest builds on.
 2. **Tribes / tribal setup.** Villages become tribes that own regions, with
-   their own stockpiles and identity.
+   their own stockpiles and identity, and decide for themselves when and
+   where to expand (see the design pillar above).
 3. **AI NPCs.** Tribe-level decision making (expand, gather, worship, fight)
    and smarter villagers. Keep AI decisions inside the deterministic sim.
 4. **Full world generation.** Continents, climate, biomes, rivers, chunked
