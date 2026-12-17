@@ -73,7 +73,7 @@ Each pre-1.0 minor version is one playable, tested step:
 | **0.5** | Milestone 3a, tribe AI: tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. Fights are simple raids; real war comes in 0.11. | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
 | **0.6** | Milestone 3b, AI rival gods: AI gods issue the same `Command`s a human does. First real versus game: you against AI gods. Also an in-process lockstep test: two `Session`s fed the same inputs stay hash-identical. | You can play and finish a match against 3 or more AI gods. |
 | **0.7** | Milestone 4, full world generation: continents, climate, biomes, rivers, chunked generation, the background simulation tier. | A 32-god-sized world generates identically on every OS and keeps up at speed 5 within the performance budget. |
-| **0.8** | Milestone 5, city building: villages grow into towns and cities, with buildings, districts, roads and specialised jobs, placed by the tribes themselves (and nudged by gods). | A tribe left alone for 50,000 ticks grows a town with several kinds of buildings, shown in Unity. |
+| **0.8** | Milestone 5, city building: villages grow into towns and cities, with buildings, districts, roads and specialised jobs, placed by the tribes themselves; gods steer them through visions (see Future ideas). | A tribe left alone for 50,000 ticks grows a town with several kinds of buildings, shown in Unity. |
 | **0.9** | Milestone 6, scientific advancement: each people gains knowledge over time and moves through eras; discoveries unlock buildings, tools and units, and gods can inspire or suppress them. | Two tribes on one map reach different eras through play, and the difference shows in what they build. |
 | **0.10** | Milestone 7, communities and nations: tribes join into communities (chiefdoms, city leagues) and then nations, with a capital, borders made of regions, and relations between peoples (peace, tribute, alliance, rivalry). | Nations form and split on their own in headless over several seeds, with their borders shown in Unity. |
 | **0.11** | Milestone 8, war: armies raised from population, supply, battles and sieges decided in the sim, and regions changing hands, between tribes, communities and nations. Tech from 0.9 matters. | A war between two nations plays out to a peace with regions conquered, reproducibly from a replay. |
@@ -136,6 +136,16 @@ scheduled:
   political map; zoomed in, 3D terrain. Best done once world generation
   (0.7) settles the map shape, or whenever real art arrives. The sim never
   knows the zoom level.
+- **Visions that shape cities.** Cities are built by the NPCs, not placed by
+  the player. A god sends a vision or omen ("a city of gold", a great
+  temple, streets in rings) as a `Command`. A seer records it, the tribe
+  shares it, and it becomes a long-term tribe goal that the builders
+  interpret in their own way and work toward over generations. The result
+  resembles the vision without matching it exactly. The vision is an input
+  and the interpretation runs in the sim on the world `Rng`, so it stays
+  deterministic and replayable. Simple visions (build here, build this kind
+  of building) can arrive with city building (0.8); rich architectural
+  visions are a long-term goal.
 - **Hero Card (after 1.0).** Clicking a notable NPC opens a card with their
   name, traits, history and deeds. Needs named characters with their own
   state in the sim first; Unity only displays it.
