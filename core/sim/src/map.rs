@@ -234,9 +234,7 @@ mod tests {
     #[test]
     fn path_reaches_goal_around_water() {
         let mut m = Map::generate(5, 16, 16);
-        for t in &mut m.tiles {
-            *t = Tile { terrain: Terrain::Grass, amount: 0 };
-        }
+        m.tiles.fill(Tile { terrain: Terrain::Grass, amount: 0 });
         // A wall of water with one gap at the bottom.
         for y in 0..15 {
             m.set_terrain(8, y, Terrain::Water);
