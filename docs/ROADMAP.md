@@ -1,0 +1,153 @@
+# Roadmap: 1.0 single-player, 2.0 multiplayer
+
+Theomachy ships as a single-player **1.0**, then gains multiplayer in **2.0**.
+The goal is that 2.0 is the same game with a network layer added, not a
+rewrite: the rules, saves and balance players learned in 1.0 carry over
+exactly, and a 2.0 match plays the same way a 1.0 game does.
+
+That only works if 1.0 is built as a multiplayer game with one human in it.
+Most of the hard part (a deterministic, fixed-tick Rust core with commands and
+a state hash) is already in place. This document lists what is still missing,
+in the order to build it, and the rules each milestone must keep.
+
+## Where the code stands today
+
+Already multiplayer-ready:
+
+- Deterministic sim: integers only, seeded ChaCha8 `Rng`, stable iteration.
+- Fixed ticks, with pause and speed in the Rust `Clock`.
+- Player input enters as a `Command`, applied at a tick boundary.
+- `World::state_hash()` and tests proving same seed + same commands give the
+  same hash regardless of frame timing.
+- Versioned saves (`THEO` magic, `SAVE_FORMAT_VERSION`) with a round-trip
+  hash test.
+- `core/headless` runs the sim without Unity and is meant to become the server.
+
+Missing, and much cheaper to add now than after four milestones of content:
+
+| Gap | Why it matters for 2.0 |
+| --- | --- |
+| Commands don't say **who** issued them or **for which tick** | Lockstep needs every peer to apply the same commands on the same tick in the same order. |
+| There is one god, one `home`, one `stockpile` | Every per-player thing (faith, followers, powers) must be keyed by player from the start, or every system gets rewritten in 2.0. |
+| `Clock` (pause/speed) lives inside `World` and its save | In multiplayer the server owns pause and speed; one player's machine must not. |
+| No command validation | A peer can send any command. The sim must deterministically reject invalid ones (cost, range, ownership), never Unity. |
+| No replay files | A replay (seed + command log) is the 2.0 network stream written to disk. It is also the best desync and regression test. |
+| Determinism is only tested on one OS | Windows, macOS (Intel and Apple Silicon) and Linux must produce identical hashes. |
+| Integer overflow behaves differently in debug and release | Debug builds abort on overflow and release builds wrap, so the same game could diverge between builds. |
+| No single "sim version" | Peers, saves and replays need one number that says "these rules are identical". |
+
+## Phase 0: multiplayer foundations (do before Milestone 1)
+
+Small, mostly plumbing, and it touches every later milestone, so it goes first.
+
+1. **Players as data.** Add `PlayerId(u8)` and a `players: Vec<Player>` in
+   `World`. Move per-god state (faith/power budget later, home, stockpile
+   ownership as it appears) under the player. Single-player 1.0 runs with one
+   human player plus optional AI gods.
+2. **Stamped, scheduled commands.** Wrap input as
+   `Input { tick, player, seq, command }`. `World` applies inputs whose
+   `tick` equals the current tick, sorted by `(player, seq)`. Single-player
+   schedules for the next tick; multiplayer schedules a few ticks ahead
+   (input delay) so commands can reach every peer in time.
+3. **Split the session from the world.** `World` holds only deterministic game
+   state. A `Session` (or driver) holds the `Clock`, the input queue and the
+   replay log. Pause and speed become session-level inputs: local in
+   single-player, decided by the server (host or vote) in multiplayer.
+4. **Validation in the sim.** `apply` checks each command against game rules
+   and ignores invalid ones deterministically, recording why for the UI.
+5. **Replays.** A replay file is `SIM_VERSION`, seed, map size and the ordered
+   input log, plus a state hash every N ticks. `theomachy-headless --replay`
+   plays one back and reports the first tick where hashes differ.
+6. **Cross-platform determinism in CI.** Check in a golden replay. CI plays it
+   on Windows, macOS (both architectures) and Linux and fails if any final
+   hash differs from the golden one.
+7. **One overflow behaviour.** Turn on `overflow-checks = true` for release,
+   or make all sim arithmetic explicit (`saturating_*`, `wrapping_*`). Pick
+   one; release and debug must agree.
+8. **`SIM_VERSION`.** One constant (or a hash of rules + content) that saves,
+   replays and the future network handshake all check. Bump it whenever
+   behaviour changes, not just when struct shapes do.
+
+Exit check: a single-player game played in Unity can be saved as a replay,
+and that replay reproduces the exact same final hash in headless on all
+three desktop OSes.
+
+## Phase 1: content milestones toward 1.0
+
+The existing order stays: **islands + region map → tribes → AI NPCs → full
+world generation.** Each milestone keeps these multiplayer rules:
+
+- Anything a god does is a `Command` from a `PlayerId`, including AI gods.
+  An AI god is "a player whose commands come from code inside the sim", so
+  in 2.0 swapping an AI god for a human changes nothing in the rules.
+- Anything owned (regions, tribes, followers, shrines) records an owner
+  `PlayerId`, even if 1.0 only ever has one human.
+- AI decisions run inside the sim, on the world `Rng`, at tick boundaries.
+- Sim tiers, chunks and LOD are chosen from game state, never the camera
+  (already a hard rule). Two players looking at different places must never
+  change what happens.
+- Per-player knowledge (what a god has discovered or can see) is game state,
+  stored per player in the sim. Unity only draws it.
+- Keep a **performance budget**: at top speed (160 ticks/s) the sim must keep
+  up on the minimum-spec machine, because in lockstep the slowest peer sets
+  the pace. Track ms/tick in headless for a large late-game world.
+
+## 1.0 release checklist
+
+- Phase 0 done and the cross-platform replay check green in CI.
+- Milestones 1 to 4 playable in Unity, with AI rival gods using the same
+  command path a human uses.
+- Save/load works mid-game; old saves fail with a clear message.
+- Every UI action goes through a `Command`; no game rule lives in C#.
+- Replays of real 1.0 play sessions kept as regression tests.
+- Late-game performance within budget at speed 5.
+
+## Phase 2: multiplayer (2.0)
+
+Recommended model: **deterministic lockstep, relayed by a dedicated server**
+(the headless build).
+
+- Each client runs the full sim. The server collects every player's inputs
+  for tick N, orders them, and broadcasts the set. Clients advance only when
+  they have tick N's inputs.
+- Bandwidth stays tiny however many villagers exist, which is why lockstep
+  suits a god sim better than sending world state.
+- The server also runs the sim, so it can verify hashes and hand out
+  snapshots.
+
+Work items:
+
+1. Transport and lobby in headless (UDP or WebSocket; choose then).
+2. Handshake: clients and server must match `SIM_VERSION`, seed and settings.
+3. Input delay and a turn/tick buffer to hide latency.
+4. Desync detection: clients send `state_hash` every N ticks. On mismatch,
+   both sides dump a save and the replay for diagnosis.
+5. Pause and speed decided by the server (host control or vote).
+6. Join in progress and reconnect: server sends a save snapshot plus the
+   inputs since, and the client fast-forwards.
+7. Unity: a lobby UI and a networked `Session` driver. No Unity netcode
+   package is needed, because Unity never decides game state.
+
+Known trade-off: in lockstep every client has the whole world, so a modified
+client could reveal hidden information (map hack). That is fine for co-op and
+play with friends. Ranked competitive play would later need the server to
+send each client only what that player can see, which the per-player
+knowledge rule above keeps possible.
+
+## Compatibility between 1.0 and 2.0
+
+- 2.0 is an update to the same game, so every player is on the same
+  `SIM_VERSION` and there is no separate "1.0 client" to play against.
+- 1.0 saves should load in 2.0 for single-player. Keep save migrations
+  (`SAVE_FORMAT_VERSION` N → N+1) rather than breaking old saves.
+- Any 1.x rules change that would alter outcomes bumps `SIM_VERSION`, so
+  mismatched players are refused at the handshake instead of desyncing.
+
+## Open questions
+
+- Is 2.0 versus (rival gods), co-op (shared world, shared followers), or both?
+  Phase 0 supports both, but it decides how ownership and AI gods are scoped.
+- Player count target (2 to 4, or 8+)? It sets the input delay and the
+  performance budget.
+- Is ranked competitive play planned? If so, plan the per-player visibility
+  work earlier.
