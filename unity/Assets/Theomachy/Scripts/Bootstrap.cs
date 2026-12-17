@@ -1,10 +1,10 @@
-// Builds the prototype at play time, so it runs from any scene (even an empty
-// one) with no manual setup. Once the project has a real scene, add the
-// components there by hand and this steps aside.
+// Starts the game at play time, so it runs from any scene (even an empty one)
+// with no manual setup: it opens the main menu, and the menu builds the world.
+// If a scene already has a SimulationHost, this steps aside and that scene
+// plays directly, skipping the menu.
 
 using Theomachy.Simulation;
 using Theomachy.UI;
-using Theomachy.View;
 using UnityEngine;
 
 namespace Theomachy
@@ -12,23 +12,11 @@ namespace Theomachy
     static class Bootstrap
     {
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        static void CreateWorldIfMissing()
+        static void Start()
         {
+            GameOptions.Apply();
             if (Object.FindFirstObjectByType<SimulationHost>() != null) return;
-
-            var root = new GameObject("Theomachy");
-            var host = root.AddComponent<SimulationHost>();
-            root.AddComponent<MapRenderer>();
-            root.AddComponent<VillagerRenderer>();
-            root.AddComponent<SimHud>();
-
-            var cam = Camera.main;
-            if (cam == null)
-            {
-                cam = new GameObject("Main Camera").AddComponent<Camera>();
-                cam.tag = "MainCamera";
-            }
-            cam.gameObject.AddComponent<CameraController>().host = host;
+            GameFlow.ShowMainMenu();
         }
     }
 }
