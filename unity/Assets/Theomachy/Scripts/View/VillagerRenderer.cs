@@ -42,6 +42,11 @@ namespace Theomachy.View
             _home.localPosition = new Vector3(_host.Sim.HomeX + 0.5f, _host.Sim.HomeY + 0.5f, 0.5f);
         }
 
+        void OnDestroy()
+        {
+            if (_material != null) Destroy(_material);
+        }
+
         void LateUpdate()
         {
             var sim = _host.Sim;

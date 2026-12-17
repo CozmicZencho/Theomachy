@@ -42,7 +42,7 @@ namespace Theomachy.UI
 
             GUILayout.Label("Space pause · 1-5 speed · WASD pan · wheel zoom");
             GUILayout.Label("Left click: bless land · Right click: create villager");
-            GUILayout.Label("F5 quicksave · F9 quickload · F6 save replay");
+            GUILayout.Label("F5 quicksave · F9 quickload · F6 save replay · Esc menu");
             if (!string.IsNullOrEmpty(_host.LastRejection)) GUILayout.Label(_host.LastRejection);
             GUILayout.EndArea();
         }
