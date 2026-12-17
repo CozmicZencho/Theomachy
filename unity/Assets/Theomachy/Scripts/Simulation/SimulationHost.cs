@@ -17,8 +17,8 @@ namespace Theomachy.Simulation
         [Tooltip("Same seed, same world. Change it for a different map.")]
         public ulong seed = 12345;
 
-        [Range(16, 256)] public int mapWidth = 64;
-        [Range(16, 256)] public int mapHeight = 64;
+        [Range(16, 256)] public int mapWidth = 96;
+        [Range(16, 256)] public int mapHeight = 96;
 
         [Tooltip("AI rival gods (players 1 and up). They issue no commands yet.")]
         [Range(0, 31)] public int aiGods = 0;
@@ -65,11 +65,71 @@ namespace Theomachy.Simulation
             Sim.Advance(Time.unscaledDeltaTime);
             var previous = Stats;
             Stats = Sim.GetStats();
+            RefreshRegions();
+            UpdateHoveredTile();
             if (Stats.RejectedCommands != previous.RejectedCommands && Sim.TryGetLastRejection(out var r))
             {
                 LastRejection = $"{r.Command} refused: {r.Describe()}";
                 Debug.Log($"Tick {r.Tick}: {LastRejection}");
             }
+        }
+
+        /// <summary>
+        /// Region id of every tile, row by row, or <see cref="TheomachyNative.NoRegion"/>
+        /// for water. Copied once per world: regions are fixed at generation.
+        /// </summary>
+        public uint[] TileRegions { get; private set; }
+
+        /// <summary>Every region in id order; the first <see cref="RegionCount"/> entries are valid.</summary>
+        public TheoRegion[] Regions => _regions;
+        public int RegionCount { get; private set; }
+
+        /// <summary>The world whose regions <see cref="TileRegions"/> holds; changes on quickload.</summary>
+        public NativeSim RegionsSource { get; private set; }
+
+        /// <summary>The tile under the mouse, if the mouse is over the map.</summary>
+        public bool HasHoveredTile { get; private set; }
+        public int HoveredX { get; private set; }
+        public int HoveredY { get; private set; }
+
+        TheoRegion[] _regions;
+
+        void RefreshRegions()
+        {
+            if (RegionsSource != Sim)
+            {
+                TileRegions = new uint[Sim.Width * Sim.Height];
+                Sim.CopyTileRegions(TileRegions);
+                RegionsSource = Sim;
+            }
+            // Populations change every tick; the rest is fixed. A few hundred
+            // small structs, so copying every frame is cheap.
+            RegionCount = Sim.CopyRegions(ref _regions);
+        }
+
+        void UpdateHoveredTile()
+        {
+            var cam = Camera.main;
+            HasHoveredTile = false;
+            if (cam == null) return;
+            Vector3 world = cam.ScreenToWorldPoint(Input.mousePosition);
+            int x = Mathf.FloorToInt(world.x);
+            int y = Mathf.FloorToInt(world.y);
+            if (x < 0 || y < 0 || x >= Sim.Width || y >= Sim.Height) return;
+            HasHoveredTile = true;
+            HoveredX = x;
+            HoveredY = y;
+        }
+
+        /// <summary>The region under the mouse, if the mouse is over land.</summary>
+        public bool TryGetHoveredRegion(out TheoRegion region)
+        {
+            region = default;
+            if (!HasHoveredTile || TileRegions == null || _regions == null) return false;
+            uint id = TileRegions[HoveredY * Sim.Width + HoveredX];
+            if (id == TheomachyNative.NoRegion || id >= RegionCount) return false;
+            region = _regions[id];
+            return true;
         }
 
         /// <summary>Why the sim last refused one of the player's commands, for the HUD.</summary>

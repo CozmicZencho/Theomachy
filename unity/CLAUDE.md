@@ -31,7 +31,13 @@
   model by it and fall back to a placeholder when a species has no art yet.
   Species traits live in the sim, never in C#.
 - The renderers read state through copy functions. `MapRenderer` rebuilds the
-  texture only when `MapRevision` changes. `VillagerRenderer` interpolates
+  texture only when `MapRevision`, the world or the map view changes.
+- Regions (provinces) come from the sim: `SimulationHost` copies the per-tile
+  region ids once per world (they are fixed at generation) and the region
+  table (with live populations) every frame. `MapRenderer` draws 4 texture
+  pixels per tile so borders are thin lines, and R cycles terrain, regions
+  and islands views. Region colours are presentation only. The HUD shows the
+  region under the mouse. `VillagerRenderer` interpolates
   between tiles using `StepPermille` and the clock's tick alpha.
 - Tile (x, y) covers world `[x, x+1) × [y, y+1)`, with y pointing up and the
   camera looking down +z.

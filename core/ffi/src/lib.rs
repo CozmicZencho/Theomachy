@@ -17,11 +17,11 @@
 // Each one null-checks its pointers and documents what it expects instead.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use theomachy_sim::{Command, GameSetup, PlayerId, Session, SIM_VERSION};
+use theomachy_sim::{Command, GameSetup, PlayerId, RegionId, Session, SIM_VERSION};
 
 /// Bumped whenever a signature or struct layout here changes. The C# side
 /// checks it at startup so a stale plugin binary fails with a clear message.
-pub const THEO_ABI_VERSION: u32 = 3;
+pub const THEO_ABI_VERSION: u32 = 4;
 
 pub struct TheoSim {
     session: Session,
@@ -92,6 +92,26 @@ pub struct TheoVillager {
     pub species: u8,
     pub _reserved: u8,
 }
+
+/// One region (province). Regions are fixed when the map is generated;
+/// only `population` changes as the game runs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TheoRegion {
+    pub id: u32,
+    pub island: u32,
+    pub land_tiles: u32,
+    /// Villagers standing in the region right now.
+    pub population: u32,
+    /// The tile nearest the region's middle, for labels.
+    pub center_x: i32,
+    pub center_y: i32,
+    /// Regions sharing a land border with this one.
+    pub neighbour_count: u32,
+}
+
+/// Stored per tile for water, which belongs to no region.
+pub const THEO_NO_REGION: u32 = u32::MAX;
 
 fn sim<'a>(handle: *const TheoSim) -> Option<&'a TheoSim> {
     // SAFETY: callers pass either null or a live handle from theo_sim_create.
@@ -241,6 +261,58 @@ pub extern "C" fn theo_sim_copy_terrain(handle: *const TheoSim, out: *mut u8, ca
     n as u32
 }
 
+#[no_mangle]
+pub extern "C" fn theo_sim_island_count(handle: *const TheoSim) -> u32 {
+    sim(handle).map_or(0, |s| s.session.world().map.islands.len() as u32)
+}
+
+#[no_mangle]
+pub extern "C" fn theo_sim_region_count(handle: *const TheoSim) -> u32 {
+    sim(handle).map_or(0, |s| s.session.world().map.regions.len() as u32)
+}
+
+/// Copies one region id per tile, row by row from (0, 0), into `out` (which
+/// holds `capacity` values). Water tiles get `THEO_NO_REGION` (0xFFFFFFFF).
+/// Regions never change after generation, so copy this once per world.
+/// Returns the number of values written.
+#[no_mangle]
+pub extern "C" fn theo_sim_copy_tile_regions(handle: *const TheoSim, out: *mut u32, capacity: u32) -> u32 {
+    let (Some(s), false) = (sim(handle), out.is_null()) else { return 0 };
+    let regions = &s.session.world().map.tile_region;
+    let n = regions.len().min(capacity as usize);
+    // SAFETY: out is non-null with room for `capacity` >= n values.
+    let dst = unsafe { std::slice::from_raw_parts_mut(out, n) };
+    for (d, r) in dst.iter_mut().zip(regions) {
+        *d = if *r == RegionId::NONE { THEO_NO_REGION } else { r.0 };
+    }
+    n as u32
+}
+
+/// Copies up to `capacity` regions, in id order, into `out`. Returns the
+/// number written. `theo_sim_region_count` sizes the buffer.
+#[no_mangle]
+pub extern "C" fn theo_sim_copy_regions(handle: *const TheoSim, out: *mut TheoRegion, capacity: u32) -> u32 {
+    let (Some(s), false) = (sim(handle), out.is_null()) else { return 0 };
+    let world = s.session.world();
+    let regions = &world.map.regions;
+    let populations = world.region_populations();
+    let n = regions.len().min(capacity as usize);
+    // SAFETY: out is non-null with room for `capacity` >= n structs.
+    let dst = unsafe { std::slice::from_raw_parts_mut(out, n) };
+    for (d, r) in dst.iter_mut().zip(regions) {
+        *d = TheoRegion {
+            id: r.id.0,
+            island: r.island.0,
+            land_tiles: r.land_tiles,
+            population: populations[r.id.0 as usize],
+            center_x: r.center.0,
+            center_y: r.center.1,
+            neighbour_count: r.neighbours.len() as u32,
+        };
+    }
+    n as u32
+}
+
 /// Copies up to `capacity` villagers into `out`. Returns the number written.
 /// Call `theo_sim_get_stats` for the population to size the buffer.
 #[no_mangle]
@@ -373,6 +445,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<TheoStats>(), 64);
         assert_eq!(std::mem::size_of::<TheoVillager>(), 28);
         assert_eq!(std::mem::size_of::<TheoRejection>(), 16);
+        assert_eq!(std::mem::size_of::<TheoRegion>(), 28);
     }
 
     #[test]
@@ -386,6 +459,9 @@ mod tests {
         assert_eq!(theo_sim_last_rejection(null, ptr::null_mut()), 0);
         assert_eq!(theo_sim_save_replay(null, ptr::null_mut(), 0), 0);
         assert_eq!(theo_sim_copy_terrain(null, ptr::null_mut(), 0), 0);
+        assert_eq!(theo_sim_copy_tile_regions(null, ptr::null_mut(), 0), 0);
+        assert_eq!(theo_sim_copy_regions(null, ptr::null_mut(), 0), 0);
+        assert_eq!(theo_sim_region_count(null), 0);
         theo_sim_destroy(null);
     }
 
@@ -409,7 +485,23 @@ mod tests {
         assert_eq!(theo_sim_copy_terrain(h, terrain.as_mut_ptr(), terrain.len() as u32), 4096);
         assert!(terrain.iter().all(|&t| t <= 4));
 
+        // Regions: every land tile has one, water none, and the counts add up.
+        assert!(theo_sim_island_count(h) >= 1);
+        let region_count = theo_sim_region_count(h);
+        assert!(region_count >= theo_sim_island_count(h));
+        let mut tile_regions = vec![0u32; 64 * 64];
+        assert_eq!(theo_sim_copy_tile_regions(h, tile_regions.as_mut_ptr(), 4096), 4096);
+        let mut regions = vec![TheoRegion::default(); region_count as usize];
+        assert_eq!(theo_sim_copy_regions(h, regions.as_mut_ptr(), region_count), region_count);
+        for (t, r) in terrain.iter().zip(&tile_regions) {
+            assert_eq!(*t == 0, *r == THEO_NO_REGION);
+        }
+        let land: u32 = regions.iter().map(|r| r.land_tiles).sum();
+        assert_eq!(land as usize, terrain.iter().filter(|&&t| t != 0).count());
+
         theo_sim_get_stats(h, &mut stats);
+        let people: u32 = regions.iter().map(|r| r.population).sum();
+        assert_eq!(people, stats.population);
         let mut villagers = vec![TheoVillager::default(); stats.population as usize];
         let n = theo_sim_copy_villagers(h, villagers.as_mut_ptr(), villagers.len() as u32);
         assert_eq!(n, stats.population);
