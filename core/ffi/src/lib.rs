@@ -65,7 +65,7 @@ pub struct TheoRejection {
     pub tick: u64,
     pub seq: u32,
     pub player: u8,
-    /// 1 unknown player, 2 off the map, 3 not your village, 4 no land nearby,
+    /// 1 unknown player, 2 off the map, 3 not your land, 4 no land nearby,
     /// 5 nothing to bless, 6 too late.
     pub reason: u8,
     /// 1 spawn villager, 2 bless.
@@ -194,13 +194,14 @@ pub extern "C" fn theo_sim_set_speed(handle: *mut TheoSim, speed: u8) {
 pub extern "C" fn theo_sim_get_stats(handle: *const TheoSim, out: *mut TheoStats) -> u8 {
     let (Some(s), false) = (sim(handle), out.is_null()) else { return 0 };
     let (w, clock) = (s.session.world(), &s.session.clock);
+    let total = |f: fn(&theomachy_sim::Tribe) -> u32| w.tribes.iter().map(f).sum::<u32>();
     let stats = TheoStats {
         tick: w.tick,
         population: w.population(),
-        housing: w.village.housing,
-        food: w.village.stockpile.food,
-        wood: w.village.stockpile.wood,
-        stone: w.village.stockpile.stone,
+        housing: total(|t| t.housing),
+        food: total(|t| t.stockpile.food),
+        wood: total(|t| t.stockpile.wood),
+        stone: total(|t| t.stockpile.stone),
         births: w.stats.births,
         deaths: w.stats.deaths,
         houses: w.stats.houses,
@@ -234,14 +235,20 @@ pub extern "C" fn theo_sim_map_revision(handle: *const TheoSim) -> u32 {
     sim(handle).map_or(0, |s| s.session.world().map.revision)
 }
 
-/// Writes the village home tile to `out_x`, `out_y`. Returns 1 on success.
+/// Writes the hearth of player 0's first tribe (the local human's capital)
+/// to `out_x`, `out_y`. Returns 1 on success, 0 if that god has no tribe
+/// with land.
 #[no_mangle]
 pub extern "C" fn theo_sim_home(handle: *const TheoSim, out_x: *mut i32, out_y: *mut i32) -> u8 {
     let (Some(s), false, false) = (sim(handle), out_x.is_null(), out_y.is_null()) else { return 0 };
+    let Some(home) = s.session.world().followers(PlayerId(0)).find_map(|t| t.capital()).map(|c| c.hearth)
+    else {
+        return 0;
+    };
     // SAFETY: both pointers are non-null and caller-owned.
     unsafe {
-        out_x.write(s.session.world().village.home.0);
-        out_y.write(s.session.world().village.home.1);
+        out_x.write(home.0);
+        out_y.write(home.1);
     }
     1
 }
@@ -506,11 +513,13 @@ mod tests {
         let n = theo_sim_copy_villagers(h, villagers.as_mut_ptr(), villagers.len() as u32);
         assert_eq!(n, stats.population);
 
-        theo_sim_cmd_spawn_villager(h, 0, 32, 32);
+        let (mut hx, mut hy) = (0, 0);
+        assert_eq!(theo_sim_home(h, &mut hx, &mut hy), 1);
+        theo_sim_cmd_spawn_villager(h, 0, hx, hy);
         theo_sim_step(h, 1);
         let mut after = TheoStats::default();
         theo_sim_get_stats(h, &mut after);
-        assert!(after.population >= stats.population);
+        assert!(after.population > stats.population);
         assert_eq!(after.player_count, 1);
         assert_ne!(theo_sim_state_hash(h), 0);
 

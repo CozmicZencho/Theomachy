@@ -34,8 +34,8 @@ pub enum RejectReason {
     UnknownPlayer = 1,
     /// The target tile is off the map.
     OutOfBounds = 2,
-    /// The command needs a village the god owns.
-    NotYourVillage = 3,
+    /// The target is not on land held by a tribe that follows this god.
+    NotYourLand = 3,
     /// There is no walkable land near enough to the target.
     NoLandNearby = 4,
     /// No grass in range for a blessing to change.
@@ -49,7 +49,7 @@ impl RejectReason {
         match self {
             RejectReason::UnknownPlayer => "no such god",
             RejectReason::OutOfBounds => "target is off the map",
-            RejectReason::NotYourVillage => "you have no village to add to",
+            RejectReason::NotYourLand => "none of your followers live there",
             RejectReason::NoLandNearby => "no land near the target",
             RejectReason::NothingToBless => "no grass there to bless",
             RejectReason::TooLate => "command arrived too late",

@@ -9,18 +9,23 @@
 //!
 //! Usage:
 //!   theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N]
-//!                      [--scripted] [--record FILE] [--map] [--regions]
-//!   theomachy-headless --replay FILE [--map] [--regions]
+//!                      [--scripted] [--record FILE] [--map] [--regions] [--tribes]
+//!   theomachy-headless --replay FILE [--map] [--regions] [--tribes]
 //!
 //! `--scripted` makes every god issue a few commands on a fixed schedule, so
 //! a recording exercises inputs, ordering and validation. `--replay` plays a
 //! replay file and exits with status 1 if any hash differs from the recording.
 //! `--regions` prints the region map (one letter per region, cycling) and the
-//! most crowded regions at the end, for tuning the planned overpopulation
-//! modifier.
+//! most crowded regions at the end, for tuning the overpopulated modifier.
+//! `--tribes` prints every tribe at the end: its god, species, people,
+//! regions, stockpile, temperament and omen. On `--map`, hearths show their
+//! tribe's number.
 
 use theomachy_sim::rng::Rng;
-use theomachy_sim::{Command, GameSetup, PlayerId, Replay, Session, Terrain, World, SIM_VERSION};
+use theomachy_sim::{Command, GameSetup, PlayerId, Replay, Session, Terrain, Tribe, World, SIM_VERSION};
+
+/// How hearths are marked on the `--map`, by tribe id.
+const TRIBE_MARKS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUV";
 
 /// Ticks between scripted commands.
 const SCRIPT_INTERVAL: u64 = 250;
@@ -35,12 +40,13 @@ struct Options {
     replay: Option<String>,
     show_map: bool,
     show_regions: bool,
+    show_tribes: bool,
 }
 
 fn main() {
     let opts = parse_args();
     if let Some(path) = &opts.replay {
-        play_replay(path, opts.show_map, opts.show_regions);
+        play_replay(path, opts.show_map, opts.show_regions, opts.show_tribes);
     } else {
         run(&opts);
     }
@@ -51,14 +57,14 @@ fn run(opts: &Options) {
     let mut session = Session::new(setup);
     let world = session.world();
     println!(
-        "sim version {SIM_VERSION}, seed {}, {}x{} map, {} island(s), {} region(s), {} god(s), home at {:?}",
+        "sim version {SIM_VERSION}, seed {}, {}x{} map, {} island(s), {} region(s), {} god(s), {} tribe(s)",
         opts.seed,
         world.map.width,
         world.map.height,
         world.map.islands.len(),
         world.map.regions.len(),
         world.players.len(),
-        world.village.home
+        world.tribes.len()
     );
     print_header();
     // The script's choices come from their own generator, never the world's.
@@ -88,25 +94,34 @@ fn run(opts: &Options) {
     if opts.show_regions {
         print_regions(session.world());
     }
+    if opts.show_tribes {
+        print_tribes(session.world());
+    }
 }
 
-/// Every god blesses a random tile; the village's owner also creates a
-/// villager somewhere random. Some of these are refused (water, off their
-/// land), which is on purpose: refusals must replay identically too.
+/// Every god blesses a random tile and creates a villager near its own
+/// tribe's capital; now and then it also tries to create one somewhere
+/// random. Some of these are refused (water, another tribe's land), which is
+/// on purpose: refusals must replay identically too.
 fn issue_scripted_commands(session: &mut Session, rng: &mut Rng) {
     let (w, h) = (session.world().map.width, session.world().map.height);
-    let owner = session.world().village.owner;
     for i in 0..session.world().players.len() as u8 {
+        let god = PlayerId(i);
         let (x, y) = (rng.below(w) as i32, rng.below(h) as i32);
-        session.submit(PlayerId(i), Command::Bless { x, y });
-        if PlayerId(i) == owner || rng.chance(1, 4) {
+        session.submit(god, Command::Bless { x, y });
+        let capital = session.world().followers(god).find_map(|t| t.capital()).map(|c| c.hearth);
+        if let Some((hx, hy)) = capital {
+            let (dx, dy) = (rng.below(7) as i32 - 3, rng.below(7) as i32 - 3);
+            session.submit(god, Command::SpawnVillager { x: hx + dx, y: hy + dy });
+        }
+        if rng.chance(1, 4) {
             let (x, y) = (rng.below(w) as i32, rng.below(h) as i32);
-            session.submit(PlayerId(i), Command::SpawnVillager { x, y });
+            session.submit(god, Command::SpawnVillager { x, y });
         }
     }
 }
 
-fn play_replay(path: &str, show_map: bool, show_regions: bool) {
+fn play_replay(path: &str, show_map: bool, show_regions: bool, show_tribes: bool) {
     let bytes = std::fs::read(path).unwrap_or_else(|e| fail(&format!("cannot read {path}: {e}")));
     let replay = Replay::from_bytes(&bytes).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
     let s = &replay.setup;
@@ -127,7 +142,7 @@ fn play_replay(path: &str, show_map: bool, show_regions: bool) {
         if world.tick % report_every == 0 {
             print_row(world);
         }
-        if (show_map || show_regions) && world.tick == replay.end_tick {
+        if (show_map || show_regions || show_tribes) && world.tick == replay.end_tick {
             last = Some(world.clone());
         }
     });
@@ -141,6 +156,9 @@ fn play_replay(path: &str, show_map: bool, show_regions: bool) {
         }
         if show_regions {
             print_regions(&world);
+        }
+        if show_tribes {
+            print_tribes(&world);
         }
     }
     match report.first_divergence {
@@ -157,32 +175,70 @@ fn play_replay(path: &str, show_map: bool, show_regions: bool) {
 
 fn print_header() {
     println!(
-        "{:>7} {:>5} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6}",
+        "{:>7} {:>5} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6}  people/regions per tribe",
         "tick", "pop", "housing", "food", "wood", "stone", "births", "deaths"
     );
 }
 
+/// World totals, then each tribe's people and regions.
 fn print_row(world: &World) {
-    let v = &world.village;
+    let total = |f: fn(&Tribe) -> u32| world.tribes.iter().map(f).sum::<u32>();
+    let census = world.census();
+    let tribes: Vec<String> = world
+        .tribes
+        .iter()
+        .map(|t| format!("{}/{}", census.tribe_people[t.id.0 as usize], t.settlements.len()))
+        .collect();
     println!(
-        "{:>7} {:>5} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6}",
+        "{:>7} {:>5} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6}  {}",
         world.tick,
         world.population(),
-        v.housing,
-        v.stockpile.food,
-        v.stockpile.wood,
-        v.stockpile.stone,
+        total(|t| t.housing),
+        total(|t| t.stockpile.food),
+        total(|t| t.stockpile.wood),
+        total(|t| t.stockpile.stone),
         world.stats.births,
-        world.stats.deaths
+        world.stats.deaths,
+        tribes.join(" ")
     );
+}
+
+/// One line per tribe: who it follows, what it is, what it has.
+fn print_tribes(world: &World) {
+    let census = world.census();
+    println!(
+        "{:>5} {:>4} {:>7} {:>6} {:>7} {:>6} {:>6} {:>6} {:>5} {:>5}  omen",
+        "tribe", "god", "species", "people", "regions", "food", "wood", "stone", "bold", "devot"
+    );
+    for t in &world.tribes {
+        let omen = match t.omen {
+            None => String::from("-"),
+            Some(o) => format!("region {} {}", o.region.0, if o.heeded { "heeded" } else { "ignored" }),
+        };
+        println!(
+            "{:>5} {:>4} {:>7} {:>6} {:>7} {:>6} {:>6} {:>6} {:>5} {:>5}  {omen}",
+            t.id.0,
+            t.patron.0,
+            t.species.traits().name,
+            census.tribe_people[t.id.0 as usize],
+            t.settlements.len(),
+            t.stockpile.food,
+            t.stockpile.wood,
+            t.stockpile.stone,
+            t.temperament.boldness,
+            t.temperament.devotion
+        );
+    }
 }
 
 fn print_map(world: &World) {
     for y in 0..world.map.height as i32 {
         let row: String = (0..world.map.width as i32)
             .map(|x| {
-                if (x, y) == world.village.home {
-                    return 'H';
+                // Hearths show their tribe's number (0-9, then letters).
+                let hearth = world.tribes.iter().find(|t| t.settlements.iter().any(|s| s.hearth == (x, y)));
+                if let Some(t) = hearth {
+                    return TRIBE_MARKS[t.id.0 as usize % TRIBE_MARKS.len()] as char;
                 }
                 if world.villagers.iter().any(|v| (v.x, v.y) == (x, y)) {
                     return '@';
@@ -241,6 +297,7 @@ fn parse_args() -> Options {
         replay: None,
         show_map: false,
         show_regions: false,
+        show_tribes: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -253,6 +310,7 @@ fn parse_args() -> Options {
             "--scripted" => opts.scripted = true,
             "--map" => opts.show_map = true,
             "--regions" => opts.show_regions = true,
+            "--tribes" => opts.show_tribes = true,
             "--record" => opts.record = Some(args.next().unwrap_or_else(|| usage())),
             "--replay" => opts.replay = Some(args.next().unwrap_or_else(|| usage())),
             _ => usage(),
@@ -268,8 +326,8 @@ fn fail(message: &str) -> ! {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N] [--scripted] [--record FILE] [--map] [--regions]\n       \
-         theomachy-headless --replay FILE [--map] [--regions]"
+        "usage: theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N] [--scripted] [--record FILE] [--map] [--regions] [--tribes]\n       \
+         theomachy-headless --replay FILE [--map] [--regions] [--tribes]"
     );
     std::process::exit(2);
 }

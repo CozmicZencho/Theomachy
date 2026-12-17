@@ -15,6 +15,8 @@ pub struct SpeciesId(pub u8);
 
 impl SpeciesId {
     pub const HUMAN: SpeciesId = SpeciesId(0);
+    /// Scaled, long-lived and slow to breed, and they want more room.
+    pub const SAURAN: SpeciesId = SpeciesId(1);
 
     /// This species' traits. Unknown ids fall back to the first species.
     pub fn traits(self) -> &'static SpeciesTraits {
@@ -29,9 +31,28 @@ pub struct SpeciesTraits {
     /// Shortest natural lifespan in ticks; each creature gets a random extra.
     pub min_lifespan: u32,
     pub lifespan_spread: u32,
+    /// Food a tribe spends to raise one child of this species.
+    pub birth_food_cost: u32,
+    /// People per 100 land tiles a region holds before this species counts
+    /// it as crowded (the overpopulated modifier, 0.4.3).
+    pub crowd_tolerance: u32,
 }
 
 /// The trait table, indexed by [`SpeciesId`]. Changing a row changes the
 /// rules, so it needs a `SIM_VERSION` bump.
-pub const SPECIES: &[SpeciesTraits] =
-    &[SpeciesTraits { name: "Human", min_lifespan: 6_000, lifespan_spread: 3_000 }];
+pub const SPECIES: &[SpeciesTraits] = &[
+    SpeciesTraits {
+        name: "Human",
+        min_lifespan: 6_000,
+        lifespan_spread: 3_000,
+        birth_food_cost: 15,
+        crowd_tolerance: 20,
+    },
+    SpeciesTraits {
+        name: "Sauran",
+        min_lifespan: 7_500,
+        lifespan_spread: 4_000,
+        birth_food_cost: 20,
+        crowd_tolerance: 15,
+    },
+];

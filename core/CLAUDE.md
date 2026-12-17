@@ -6,7 +6,8 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
 ## Crates
 
 - `sim`: the whole game. It has no I/O, no engine, and no wall-clock time.
-  - `lib.rs`: `World`, villagers, the village, economy, `Command`s, command
+  - `lib.rs`: `World`, villagers, tribe economy (gathering, houses,
+    births), `Command`s, command
     validation (`World::apply`), `state_hash` and `SIM_VERSION`.
   - `player.rs`: `PlayerId`, `Player`, `PantheonId` (always `None` for now),
     `GameSetup`, `MAX_PLAYERS` (32).
@@ -24,7 +25,12 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
   - `region.rs`: the region (province) id map: `RegionId` per land tile,
     the `Region` table (island, size, centre, neighbours), built once at
     generation. Regions never span islands. `World::region_populations`
-    counts people per region, the input to the planned overcrowding rule.
+    counts residents per region (by hearth), the input to the overcrowding
+    rule.
+  - `tribe.rs`: `TribeId`, `Tribe` (patron god, species, stockpile,
+    housing, temperament, omen), `Settlement` (one per owned region, with a
+    hearth) and starting placement. Tribes decide for themselves; no command
+    orders a tribe (the NPC-autonomy pillar in `docs/DESIGN.md`).
   - `clock.rs`: turns wall time into ticks (pause and speed).
   - `rng.rs`: `Rng` (ChaCha8) and `hash2`, a stateless coordinate hash for generation.
   - `save.rs`: versioned saves of a `Session` (`THEO` magic, a `u16` format

@@ -207,7 +207,7 @@ mod tests {
 
     fn recorded_session() -> Session {
         let mut s = Session::new(GameSetup::with_ai_gods(21, 48, 48, 2));
-        let (hx, hy) = s.world().village.home;
+        let (hx, hy) = s.world().tribes[0].capital().unwrap().hearth;
         for round in 0..6 {
             s.submit(PlayerId(0), Command::Bless { x: hx + round, y: hy - 3 });
             s.submit(PlayerId(0), Command::SpawnVillager { x: hx, y: hy });

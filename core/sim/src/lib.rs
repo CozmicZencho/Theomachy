@@ -24,6 +24,7 @@ pub mod rng;
 pub mod save;
 pub mod session;
 pub mod species;
+pub mod tribe;
 
 pub use clock::Clock;
 pub use input::{Input, RejectReason, Rejection};
@@ -35,6 +36,7 @@ pub use rng::Rng;
 pub use save::{LoadError, SAVE_FORMAT_VERSION};
 pub use session::Session;
 pub use species::{SpeciesId, SpeciesTraits, SPECIES};
+pub use tribe::{Omen, Settlement, Temperament, Tribe, TribeId};
 
 /// The rules version. Two builds with the same `SIM_VERSION` turn the same
 /// setup and inputs into the same game, bit for bit. Saves, replays and (in
@@ -44,7 +46,7 @@ pub use species::{SpeciesId, SpeciesTraits, SPECIES};
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 3;
+pub const SIM_VERSION: u32 = 4;
 
 use serde::{Deserialize, Serialize};
 
@@ -60,8 +62,6 @@ pub const EAT_AT_HUNGER: u16 = 150;
 pub const STARVE_AT_HUNGER: u16 = 600;
 /// How often the village checks whether it can grow.
 pub const GROWTH_INTERVAL: u64 = 40;
-/// Food spent to raise a new villager.
-pub const BIRTH_FOOD_COST: u32 = 15;
 /// Starting housing, and housing added per house.
 pub const START_HOUSING: u32 = 8;
 pub const HOUSE_CAPACITY: u32 = 4;
@@ -69,7 +69,13 @@ pub const HOUSE_WOOD_COST: u32 = 20;
 pub const HOUSE_STONE_COST: u32 = 10;
 /// Ticks between berry bushes regrowing one unit of food.
 pub const BERRY_REGROW_INTERVAL: u64 = 25;
+/// Founders of each tribe.
 pub const STARTING_VILLAGERS: u32 = 5;
+/// A new tribe's boldness is rolled from 0 to this.
+pub const MAX_START_BOLDNESS: u32 = 40;
+/// A new tribe's devotion is rolled from this to this plus the spread.
+pub const MIN_START_DEVOTION: u32 = 40;
+pub const DEVOTION_SPREAD: u32 = 50;
 /// Tiles a blessing reaches in each direction (a 5x5 square).
 pub const BLESS_RADIUS: i32 = 2;
 
@@ -97,6 +103,9 @@ pub enum Activity {
 pub struct Villager {
     pub id: u32,
     pub species: SpeciesId,
+    pub tribe: TribeId,
+    /// The region whose hearth this villager lives at and brings loads to.
+    pub home: RegionId,
     pub x: i32,
     pub y: i32,
     pub activity: Activity,
@@ -140,7 +149,7 @@ pub struct Stockpile {
 }
 
 impl Stockpile {
-    fn add(&mut self, resource: Resource, amount: u32) {
+    pub(crate) fn add(&mut self, resource: Resource, amount: u32) {
         match resource {
             Resource::Food => self.food += amount,
             Resource::Wood => self.wood += amount,
@@ -149,23 +158,21 @@ impl Stockpile {
     }
 }
 
-/// The settlement. Today there is one, owned by player 0; tribes (0.4) turn
-/// this into many, each owned by a god.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Village {
-    pub owner: PlayerId,
-    /// The species born here.
-    pub species: SpeciesId,
-    pub home: (i32, i32),
-    pub stockpile: Stockpile,
-    pub housing: u32,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stats {
     pub births: u32,
     pub deaths: u32,
     pub houses: u32,
+}
+
+/// Head counts taken from the villager list: people per tribe and residents
+/// per region (by the hearth they live at, not where they stand).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Census {
+    /// Indexed by `TribeId`.
+    pub tribe_people: Vec<u32>,
+    /// Indexed by `RegionId`.
+    pub residents: Vec<u32>,
 }
 
 /// The whole simulation state and nothing else: no clock, no input queue.
@@ -177,7 +184,10 @@ pub struct World {
     pub map: Map,
     /// Seat `i` is `PlayerId(i)`. Between 1 and [`MAX_PLAYERS`] gods.
     pub players: Vec<Player>,
-    pub village: Village,
+    /// Every tribe, indexed by `TribeId`. Tribes are never removed.
+    pub tribes: Vec<Tribe>,
+    /// The tribe owning each region, indexed by `RegionId`.
+    pub region_owner: Vec<Option<TribeId>>,
     pub villagers: Vec<Villager>,
     pub stats: Stats,
     rng: Rng,
@@ -193,32 +203,50 @@ impl World {
     pub fn from_setup(setup: &GameSetup) -> Self {
         let seed = setup.seed;
         let map = Map::generate(seed, setup.width, setup.height);
-        // The village starts in the middle of the largest island.
-        let center = (map.width as i32 / 2, map.height as i32 / 2);
-        let home = map.largest_island().map_or(center, |island| island.center);
-        let players = (0u8..)
+        let players: Vec<Player> = (0u8..)
             .zip(setup.seats())
             .map(|(i, seat)| Player { id: PlayerId(i), kind: seat.kind, pantheon: None })
             .collect();
+        let region_count = map.regions.len();
+        let starts = tribe::start_regions(&map, players.len());
         let mut world = World {
             seed,
             tick: 0,
             map,
             players,
-            village: Village {
-                owner: PlayerId(0),
-                species: SpeciesId::HUMAN,
-                home,
-                stockpile: Stockpile { food: 30, wood: 0, stone: 0 },
-                housing: START_HOUSING,
-            },
+            tribes: Vec::new(),
+            region_owner: vec![None; region_count],
             villagers: Vec::new(),
             stats: Stats::default(),
             rng: Rng::new(seed),
             next_villager_id: 1,
         };
-        for _ in 0..STARTING_VILLAGERS {
-            world.spawn_villager(home.0, home.1);
+        // One tribe per god, as long as the map has room. Species alternate,
+        // so neighbouring seats differ.
+        for (i, region) in starts.into_iter().enumerate() {
+            let id = TribeId(i as u32);
+            let temperament = Temperament {
+                boldness: world.rng.below(MAX_START_BOLDNESS + 1) as u8,
+                devotion: (MIN_START_DEVOTION + world.rng.below(DEVOTION_SPREAD + 1)) as u8,
+            };
+            let hearth = world.map.regions[region.0 as usize].center;
+            world.tribes.push(Tribe {
+                id,
+                patron: PlayerId(i as u8),
+                species: SpeciesId((i % SPECIES.len()) as u8),
+                settlements: vec![Settlement { region, hearth, founded: 0 }],
+                stockpile: Stockpile { food: 30, wood: 0, stone: 0 },
+                housing: START_HOUSING,
+                temperament,
+                omen: None,
+            });
+            world.region_owner[region.0 as usize] = Some(id);
+        }
+        for t in 0..world.tribes.len() {
+            let Some(capital) = world.tribes[t].capital().cloned() else { continue };
+            for _ in 0..STARTING_VILLAGERS {
+                world.spawn_villager(TribeId(t as u32), capital.region, capital.hearth);
+            }
         }
         world.stats.births = 0; // the founders don't count as births
         world
@@ -232,18 +260,39 @@ impl World {
         self.players.get(id.0 as usize)
     }
 
-    /// People living in each region, indexed by `RegionId`, counted from
-    /// where every villager stands right now. Crowding (people per land
-    /// tile of a region) is what the planned "overpopulated" modifier will
-    /// read; it is not a rule yet.
-    pub fn region_populations(&self) -> Vec<u32> {
-        let mut counts = vec![0u32; self.map.regions.len()];
+    pub fn tribe(&self, id: TribeId) -> Option<&Tribe> {
+        self.tribes.get(id.0 as usize)
+    }
+
+    /// The tribe that owns a tile's region, if any.
+    pub fn owner_at(&self, x: i32, y: i32) -> Option<TribeId> {
+        self.map.region_at(x, y).and_then(|r| self.region_owner[r.0 as usize])
+    }
+
+    /// The tribes that follow god `player`, in id order.
+    pub fn followers(&self, player: PlayerId) -> impl Iterator<Item = &Tribe> + '_ {
+        self.tribes.iter().filter(move |t| t.patron == player)
+    }
+
+    /// People per tribe and residents per region, counted now.
+    pub fn census(&self) -> Census {
+        let mut census =
+            Census { tribe_people: vec![0; self.tribes.len()], residents: vec![0; self.map.regions.len()] };
         for v in &self.villagers {
-            if let Some(r) = self.map.region_at(v.x, v.y) {
-                counts[r.0 as usize] += 1;
+            census.tribe_people[v.tribe.0 as usize] += 1;
+            if let Some(r) = census.residents.get_mut(v.home.0 as usize) {
+                *r += 1;
             }
         }
-        counts
+        census
+    }
+
+    /// People living in each region, indexed by `RegionId`: the villagers
+    /// whose hearth is there, wherever they happen to be standing. Crowding
+    /// (people per land tile of a region) is what the overpopulated
+    /// modifier reads.
+    pub fn region_populations(&self) -> Vec<u32> {
+        self.census().residents
     }
 
     /// Runs exactly one simulation tick. `inputs` are the inputs scheduled for
@@ -264,9 +313,10 @@ impl World {
             }
         }
 
+        let census = self.census();
         let mut alive = Vec::with_capacity(self.villagers.len());
         for mut v in std::mem::take(&mut self.villagers) {
-            if self.update_villager(&mut v) {
+            if self.update_villager(&mut v, &census) {
                 alive.push(v);
             } else {
                 self.stats.deaths += 1;
@@ -278,7 +328,7 @@ impl World {
             self.regrow_berries();
         }
         if self.tick % GROWTH_INTERVAL == 0 {
-            self.grow_village();
+            self.grow_tribes();
         }
         self.tick += 1;
         rejections
@@ -295,11 +345,14 @@ impl World {
                 if !self.map.in_bounds(x, y) {
                     return Err(RejectReason::OutOfBounds);
                 }
-                if self.village.owner != input.player {
-                    return Err(RejectReason::NotYourVillage);
-                }
                 let (x, y) = self.map.nearest_walkable(x, y).ok_or(RejectReason::NoLandNearby)?;
-                self.spawn_villager(x, y);
+                // A god creates people only for its own followers, on land
+                // they hold. They join the tribe of that land.
+                let region = self.map.region_at(x, y).ok_or(RejectReason::NoLandNearby)?;
+                let tribe = self.region_owner[region.0 as usize]
+                    .filter(|&t| self.tribes[t.0 as usize].patron == input.player)
+                    .ok_or(RejectReason::NotYourLand)?;
+                self.spawn_villager(tribe, region, (x, y));
             }
             Command::Bless { x, y } => {
                 if !self.map.in_bounds(x, y) {
@@ -323,15 +376,17 @@ impl World {
         Ok(())
     }
 
-    fn spawn_villager(&mut self, x: i32, y: i32) {
+    fn spawn_villager(&mut self, tribe: TribeId, home: RegionId, (x, y): (i32, i32)) {
         let id = self.next_villager_id;
         self.next_villager_id += 1;
-        let species = self.village.species;
+        let species = self.tribes[tribe.0 as usize].species;
         let traits = species.traits();
         let lifespan = traits.min_lifespan + self.rng.below(traits.lifespan_spread);
         self.villagers.push(Villager {
             id,
             species,
+            tribe,
+            home,
             x,
             y,
             activity: Activity::Idle,
@@ -347,12 +402,20 @@ impl World {
         self.stats.births += 1;
     }
 
+    /// The hearth a villager brings its loads to: its home settlement's, or
+    /// the tribe's capital if that settlement is gone.
+    fn hearth_of(&self, v: &Villager) -> Option<(i32, i32)> {
+        let tribe = &self.tribes[v.tribe.0 as usize];
+        tribe.settlement(v.home).or(tribe.capital()).map(|s| s.hearth)
+    }
+
     /// Advances one villager by one tick. Returns false if it died.
-    fn update_villager(&mut self, v: &mut Villager) -> bool {
+    fn update_villager(&mut self, v: &mut Villager, census: &Census) -> bool {
         v.age += 1;
         v.hunger = v.hunger.saturating_add(1);
-        if v.hunger >= EAT_AT_HUNGER && self.village.stockpile.food > 0 {
-            self.village.stockpile.food -= 1;
+        let stockpile = &mut self.tribes[v.tribe.0 as usize].stockpile;
+        if v.hunger >= EAT_AT_HUNGER && stockpile.food > 0 {
+            stockpile.food -= 1;
             v.hunger = 0;
         }
         if v.hunger >= STARVE_AT_HUNGER || v.age >= v.lifespan {
@@ -360,7 +423,7 @@ impl World {
         }
 
         match v.activity {
-            Activity::Idle => self.choose_task(v),
+            Activity::Idle => self.choose_task(v, census),
             Activity::Walking | Activity::Returning => {
                 if v.move_cooldown > 0 {
                     v.move_cooldown -= 1;
@@ -386,25 +449,33 @@ impl World {
         true
     }
 
-    fn choose_task(&mut self, v: &mut Villager) {
+    fn choose_task(&mut self, v: &mut Villager, census: &Census) {
         // Food first when the larder is thin. Otherwise a quarter of the
         // villagers (by id) cut wood and a quarter quarry stone, until there is
         // enough banked for a couple of houses; everyone else gathers food.
-        let s = self.village.stockpile;
-        let hungry_village = s.food < 10 + self.population() * 4;
+        let s = self.tribes[v.tribe.0 as usize].stockpile;
+        let people = census.tribe_people[v.tribe.0 as usize];
+        let hungry_tribe = s.food < 10 + people * 4;
         v.job = match v.id % 4 {
-            _ if hungry_village => Resource::Food,
+            _ if hungry_tribe => Resource::Food,
             2 if s.wood < HOUSE_WOOD_COST * 3 => Resource::Wood,
             3 if s.stone < HOUSE_STONE_COST * 3 => Resource::Stone,
             _ => Resource::Food,
         };
         let job = v.job;
-        let path = self
-            .map
-            .find_path((v.x, v.y), |_, _, t| t.amount > 0 && t.terrain.resource() == Some(job))
+        let tribe = v.tribe;
+        // People keep off land another tribe holds; free land is anyone's.
+        let (map, owners) = (&self.map, &self.region_owner);
+        let ours = |x: i32, y: i32| {
+            map.region_at(x, y).map_or(true, |r| owners[r.0 as usize].map_or(true, |o| o == tribe))
+        };
+        let path = map
+            .find_path((v.x, v.y), |x, y, t| t.amount > 0 && t.terrain.resource() == Some(job) && ours(x, y))
             .or_else(|| {
                 // Nothing of that kind left: take anything gatherable.
-                self.map.find_path((v.x, v.y), |_, _, t| t.amount > 0 && t.terrain.resource().is_some())
+                map.find_path((v.x, v.y), |x, y, t| {
+                    t.amount > 0 && t.terrain.resource().is_some() && ours(x, y)
+                })
             });
         if let Some(path) = path {
             v.path = path;
@@ -421,7 +492,7 @@ impl World {
             }
             Activity::Returning => {
                 if let Some((resource, amount)) = v.carrying.take() {
-                    self.village.stockpile.add(resource, amount as u32);
+                    self.tribes[v.tribe.0 as usize].stockpile.add(resource, amount as u32);
                 }
                 v.activity = Activity::Idle;
             }
@@ -450,8 +521,9 @@ impl World {
             self.map.set_terrain(v.x, v.y, Terrain::Grass);
         }
         v.carrying = Some((resource, n));
-        let home = self.village.home;
-        match self.map.find_path((v.x, v.y), |x, y, _| (x, y) == home) {
+        let path =
+            self.hearth_of(v).and_then(|home| self.map.find_path((v.x, v.y), |x, y, _| (x, y) == home));
+        match path {
             Some(path) => {
                 v.path = path;
                 v.activity = Activity::Returning;
@@ -472,22 +544,46 @@ impl World {
         }
     }
 
-    fn grow_village(&mut self) {
-        let population = self.population();
-        let village = &mut self.village;
-        let s = &mut village.stockpile;
-        if population + 2 >= village.housing && s.wood >= HOUSE_WOOD_COST && s.stone >= HOUSE_STONE_COST {
-            s.wood -= HOUSE_WOOD_COST;
-            s.stone -= HOUSE_STONE_COST;
-            village.housing += HOUSE_CAPACITY;
-            self.stats.houses += 1;
+    /// Each tribe, in id order, builds a house when it is short of room and
+    /// raises a child when it has room and food to spare. The child is born
+    /// at the tribe's least crowded settlement.
+    fn grow_tribes(&mut self) {
+        let census = self.census();
+        for t in 0..self.tribes.len() {
+            let population = census.tribe_people[t];
+            let tribe = &mut self.tribes[t];
+            let s = &mut tribe.stockpile;
+            if population + 2 >= tribe.housing && s.wood >= HOUSE_WOOD_COST && s.stone >= HOUSE_STONE_COST {
+                s.wood -= HOUSE_WOOD_COST;
+                s.stone -= HOUSE_STONE_COST;
+                tribe.housing += HOUSE_CAPACITY;
+                self.stats.houses += 1;
+            }
+            let Some(home) = self.roomiest_settlement(TribeId(t as u32), &census) else { continue };
+            let tribe = &mut self.tribes[t];
+            let cost = tribe.species.traits().birth_food_cost;
+            let reserve = population * 2;
+            // It takes two: a tribe of one has no children.
+            if population >= 2 && population < tribe.housing && tribe.stockpile.food >= cost + reserve {
+                tribe.stockpile.food -= cost;
+                self.spawn_villager(TribeId(t as u32), home.region, home.hearth);
+            }
         }
-        let reserve = population * 2;
-        if population < village.housing && village.stockpile.food >= BIRTH_FOOD_COST + reserve {
-            village.stockpile.food -= BIRTH_FOOD_COST;
-            let (x, y) = village.home;
-            self.spawn_villager(x, y);
-        }
+    }
+
+    /// The tribe's settlement with the fewest residents per land tile; the
+    /// earliest founded wins a tie.
+    fn roomiest_settlement(&self, tribe: TribeId, census: &Census) -> Option<Settlement> {
+        let tribe = &self.tribes[tribe.0 as usize];
+        tribe
+            .settlements
+            .iter()
+            .enumerate()
+            .min_by_key(|&(i, s)| {
+                let land = self.map.regions[s.region.0 as usize].land_tiles.max(1) as u64;
+                (census.residents[s.region.0 as usize] as u64 * 10_000 / land, i)
+            })
+            .map(|(_, s)| s.clone())
     }
 
     /// A 64-bit fingerprint of the whole simulation state. Two peers with the
@@ -518,9 +614,14 @@ impl World {
         for r in &self.map.tile_region {
             h.u32(r.0);
         }
+        for owner in &self.region_owner {
+            h.u32(owner.unwrap_or(TribeId::NONE).0);
+        }
         for v in &self.villagers {
             h.u32(v.id);
             h.u32(v.species.0 as u32);
+            h.u32(v.tribe.0);
+            h.u32(v.home.0);
             h.u32(v.x as u32);
             h.u32(v.y as u32);
             h.u32(v.activity as u32);
@@ -533,15 +634,37 @@ impl World {
             h.u32(v.age);
             h.u32(v.lifespan);
         }
-        let village = &self.village;
-        h.u32(village.owner.0 as u32);
-        h.u32(village.species.0 as u32);
-        h.u32(village.home.0 as u32);
-        h.u32(village.home.1 as u32);
-        h.u32(village.stockpile.food);
-        h.u32(village.stockpile.wood);
-        h.u32(village.stockpile.stone);
-        h.u32(village.housing);
+        h.u32(self.tribes.len() as u32);
+        for tribe in &self.tribes {
+            h.u32(tribe.id.0);
+            h.u32(tribe.patron.0 as u32);
+            h.u32(tribe.species.0 as u32);
+            h.u32(tribe.settlements.len() as u32);
+            for s in &tribe.settlements {
+                h.u32(s.region.0);
+                h.u32(s.hearth.0 as u32);
+                h.u32(s.hearth.1 as u32);
+                h.u64(s.founded);
+            }
+            h.u32(tribe.stockpile.food);
+            h.u32(tribe.stockpile.wood);
+            h.u32(tribe.stockpile.stone);
+            h.u32(tribe.housing);
+            h.u32(tribe.temperament.boldness as u32);
+            h.u32(tribe.temperament.devotion as u32);
+            match tribe.omen {
+                None => h.u32(0),
+                Some(o) => {
+                    h.u32(1 + o.heeded as u32);
+                    h.u32(o.region.0);
+                    h.u32(o.from.0 as u32);
+                    h.u64(o.until);
+                }
+            }
+        }
+        h.u32(self.stats.births);
+        h.u32(self.stats.deaths);
+        h.u32(self.stats.houses);
         h.0
     }
 }
@@ -612,7 +735,7 @@ mod tests {
         let setup = GameSetup::with_ai_gods(9, 64, 64, 3);
         let mut a = World::from_setup(&setup);
         let mut b = World::from_setup(&setup);
-        let (hx, hy) = a.village.home;
+        let (hx, hy) = a.tribes[0].capital().unwrap().hearth;
         let inputs = [
             input(&a, PlayerId(2), 0, Command::Bless { x: hx + 4, y: hy }),
             input(&a, P0, 1, Command::SpawnVillager { x: hx, y: hy }),
@@ -648,7 +771,7 @@ mod tests {
         run(&mut w, 3000);
         assert!(w.population() > start, "population {} did not grow from {}", w.population(), start);
         assert!(w.stats.births > 0);
-        let s = w.village.stockpile;
+        let s = w.tribes[0].stockpile;
         assert!(s.wood + s.stone + w.stats.houses > 0, "nobody gathered wood or stone");
     }
 
@@ -665,7 +788,7 @@ mod tests {
     fn spawn_command_adds_a_villager() {
         let mut w = World::new(3, 64, 64);
         let before = w.population();
-        let (hx, hy) = w.village.home;
+        let (hx, hy) = w.tribes[0].capital().unwrap().hearth;
         let rejected = w.step(&[input(&w, P0, 0, Command::SpawnVillager { x: hx, y: hy })]);
         assert!(rejected.is_empty());
         assert!(w.population() > before);
@@ -674,7 +797,7 @@ mod tests {
     #[test]
     fn bless_turns_grass_into_berries() {
         let mut w = World::new(3, 64, 64);
-        let (hx, hy) = w.village.home;
+        let (hx, hy) = w.tribes[0].capital().unwrap().hearth;
         w.map.set_terrain(hx + 1, hy, Terrain::Grass);
         let rev = w.map.revision;
         let rejected = w.step(&[input(&w, P0, 0, Command::Bless { x: hx, y: hy })]);
@@ -688,13 +811,13 @@ mod tests {
         let setup = GameSetup::with_ai_gods(5, 32, 32, 1);
         let mut w = World::from_setup(&setup);
         let mut control = World::from_setup(&setup);
-        let (hx, hy) = w.village.home;
+        let (hx, hy) = w.tribes[0].capital().unwrap().hearth;
         let tick = w.tick;
         let cases = [
             (PlayerId(7), Command::Bless { x: hx, y: hy }, RejectReason::UnknownPlayer),
             (P0, Command::Bless { x: i32::MAX, y: i32::MIN }, RejectReason::OutOfBounds),
             (P0, Command::SpawnVillager { x: -1, y: 0 }, RejectReason::OutOfBounds),
-            (PlayerId(1), Command::SpawnVillager { x: hx, y: hy }, RejectReason::NotYourVillage),
+            (PlayerId(1), Command::SpawnVillager { x: hx, y: hy }, RejectReason::NotYourLand),
         ];
         let inputs: Vec<Input> = (0u32..)
             .zip(cases)
@@ -713,6 +836,58 @@ mod tests {
 
         run(&mut control, 2);
         assert_eq!(w.state_hash(), control.state_hash());
+    }
+
+    #[test]
+    fn each_god_starts_with_its_own_tribe() {
+        let w = World::from_setup(&GameSetup::with_ai_gods(21, 96, 96, 3));
+        assert_eq!(w.tribes.len(), 4);
+        for (i, t) in w.tribes.iter().enumerate() {
+            assert_eq!(t.id, TribeId(i as u32));
+            assert_eq!(t.patron, PlayerId(i as u8));
+            assert_eq!(t.species, SpeciesId((i % 2) as u8));
+            let capital = t.capital().unwrap();
+            assert_eq!(w.region_owner[capital.region.0 as usize], Some(t.id));
+            assert_eq!(w.map.region_at(capital.hearth.0, capital.hearth.1), Some(capital.region));
+            assert_eq!(w.census().tribe_people[i], STARTING_VILLAGERS);
+        }
+        assert_eq!(w.region_owner.iter().filter(|o| o.is_some()).count(), 4);
+        assert!(w.villagers.iter().all(|v| v.species == w.tribes[v.tribe.0 as usize].species));
+    }
+
+    #[test]
+    fn people_keep_off_other_tribes_land() {
+        for seed in [2, 21, 99] {
+            let mut w = World::from_setup(&GameSetup::with_ai_gods(seed, 64, 64, 3));
+            for _ in 0..40 {
+                run(&mut w, 100);
+                for v in &w.villagers {
+                    if v.activity == Activity::Gathering {
+                        let owner = w.owner_at(v.x, v.y);
+                        assert!(
+                            owner.is_none() || owner == Some(v.tribe),
+                            "seed {seed}: villager {} poaching",
+                            v.id
+                        );
+                    }
+                    assert!(w.tribes[v.tribe.0 as usize].owns(v.home));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gods_create_people_only_for_their_followers() {
+        let mut w = World::from_setup(&GameSetup::with_ai_gods(8, 64, 64, 1));
+        let theirs = w.tribes[1].capital().unwrap().hearth;
+        let rejected = w.step(&[
+            input(&w, P0, 0, Command::SpawnVillager { x: theirs.0, y: theirs.1 }),
+            input(&w, PlayerId(1), 0, Command::SpawnVillager { x: theirs.0, y: theirs.1 }),
+        ]);
+        assert_eq!(rejected.len(), 1);
+        assert_eq!((rejected[0].input.player, rejected[0].reason), (P0, RejectReason::NotYourLand));
+        assert_eq!(w.census().tribe_people[1], STARTING_VILLAGERS + 1);
+        assert!(w.villagers.iter().filter(|v| v.tribe == TribeId(1)).all(|v| v.species == SpeciesId::SAURAN));
     }
 
     #[test]
