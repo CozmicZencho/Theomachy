@@ -47,10 +47,11 @@ fn run(opts: &Options) {
     let mut session = Session::new(setup);
     let world = session.world();
     println!(
-        "sim version {SIM_VERSION}, seed {}, {}x{} map, {} god(s), home at {:?}",
+        "sim version {SIM_VERSION}, seed {}, {}x{} map, {} island(s), {} god(s), home at {:?}",
         opts.seed,
         world.map.width,
         world.map.height,
+        world.map.islands.len(),
         world.players.len(),
         world.village.home
     );

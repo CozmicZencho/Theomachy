@@ -26,7 +26,7 @@ pub mod species;
 
 pub use clock::Clock;
 pub use input::{Input, RejectReason, Rejection};
-pub use map::{Map, Resource, Terrain, Tile};
+pub use map::{Island, IslandId, Map, Resource, Terrain, Tile};
 pub use player::{GameSetup, PantheonId, Player, PlayerId, PlayerKind, PlayerSetup, MAX_PLAYERS};
 pub use replay::{Replay, ReplayError, ReplayReport};
 pub use rng::Rng;
@@ -42,7 +42,7 @@ pub use species::{SpeciesId, SpeciesTraits, SPECIES};
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 1;
+pub const SIM_VERSION: u32 = 2;
 
 use serde::{Deserialize, Serialize};
 
@@ -191,8 +191,9 @@ impl World {
     pub fn from_setup(setup: &GameSetup) -> Self {
         let seed = setup.seed;
         let map = Map::generate(seed, setup.width, setup.height);
+        // The village starts in the middle of the largest island.
         let center = (map.width as i32 / 2, map.height as i32 / 2);
-        let home = map.nearest_walkable(center.0, center.1).unwrap_or(center);
+        let home = map.largest_island().map_or(center, |island| island.center);
         let players = (0u8..)
             .zip(setup.seats())
             .map(|(i, seat)| Player { id: PlayerId(i), kind: seat.kind, pantheon: None })
@@ -490,6 +491,12 @@ impl World {
         for t in &self.map.tiles {
             h.u32(t.terrain as u32);
             h.u32(t.amount as u32);
+        }
+        h.u32(self.map.islands.len() as u32);
+        for island in &self.map.islands {
+            h.u32(island.land_tiles);
+            h.u32(island.center.0 as u32);
+            h.u32(island.center.1 as u32);
         }
         for v in &self.villagers {
             h.u32(v.id);

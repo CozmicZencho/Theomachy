@@ -3,7 +3,7 @@
 //! Generation uses integer value noise only, so the same seed builds the same
 //! map on every machine.
 
-use crate::rng::{hash2, Rng};
+use crate::rng::hash2;
 use serde::{Deserialize, Serialize};
 
 /// What a tile is. The numeric values are part of the C ABI: Unity reads
@@ -53,6 +53,30 @@ pub const FOREST_WOOD: u16 = 40;
 pub const HILLS_STONE: u16 = 60;
 pub const BERRY_FOOD: u16 = 30;
 
+/// Identifies an island: a group of land tiles joined edge to edge. Ids
+/// count from 0 in the order islands are first met scanning rows from
+/// (0, 0), so they are the same on every machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct IslandId(pub u32);
+
+impl IslandId {
+    /// Stored for water tiles, which belong to no island.
+    pub const NONE: IslandId = IslandId(u32::MAX);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Island {
+    pub id: IslandId,
+    pub land_tiles: u32,
+    /// The island's land tile closest to its centre of mass.
+    pub center: (i32, i32),
+}
+
+/// Tiles between candidate island centres. Each cell of this grid holds at
+/// most one island, so it sets how many islands a map of a given size has
+/// (about one per cell, minus the empty ones).
+pub const ISLAND_CELL: i32 = 32;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Map {
     pub width: u32,
@@ -61,46 +85,90 @@ pub struct Map {
     /// Bumped whenever any tile's terrain changes, so renderers can skip
     /// rebuilding when nothing visible changed.
     pub revision: u32,
+    /// Every island, indexed by `IslandId`. Fixed at generation: no rule
+    /// turns land into water or back.
+    pub islands: Vec<Island>,
+    /// The island of each tile, row by row; `IslandId::NONE` for water.
+    pub tile_island: Vec<IslandId>,
 }
 
 impl Map {
+    /// Builds the map for `(seed, width, height)`. Every tile's terrain is a
+    /// pure function of the seed, its coordinates and the map size (no
+    /// generator state is carried from tile to tile), so later the world can
+    /// be generated in chunks with identical results.
     pub fn generate(seed: u64, width: u32, height: u32) -> Self {
         let width = width.clamp(16, 512);
         let height = height.clamp(16, 512);
         let mut tiles = Vec::with_capacity((width * height) as usize);
-        let mut rng = Rng::new(seed ^ 0x6D61_7067_656E); // "mapgen"
-        let cx = width as i32 / 2;
-        let cy = height as i32 / 2;
-        let edge_r2 = (cx.min(cy) * cx.min(cy)).max(1);
-
         for y in 0..height as i32 {
             for x in 0..width as i32 {
-                // Two octaves of value noise, 0..=255.
-                let elevation = (noise(seed, x, y, 16) * 3 + noise(seed ^ 1, x, y, 6)) / 4;
-                let moisture = noise(seed ^ 2, x, y, 12);
-
-                // Push edges down so the land forms an island.
-                let dx = x - cx;
-                let dy = y - cy;
-                let falloff = (dx * dx + dy * dy) * 150 / edge_r2;
-                let h = elevation - falloff + 60;
-
-                let terrain = if h < 90 {
-                    Terrain::Water
-                } else if h > 185 {
-                    Terrain::Hills
-                } else if moisture > 150 {
-                    Terrain::Forest
-                } else if rng.chance(1, 14) {
-                    Terrain::Berries
-                } else {
-                    Terrain::Grass
-                };
+                let terrain = generate_terrain(seed, x, y, width as i32, height as i32);
                 tiles.push(Tile { terrain, amount: full_amount(terrain) });
             }
         }
+        let mut map = Map { width, height, tiles, revision: 0, islands: Vec::new(), tile_island: Vec::new() };
+        map.label_islands();
+        map
+    }
 
-        Map { width, height, tiles, revision: 0 }
+    /// Labels every connected group of land tiles (edge neighbours only) as
+    /// an island, in row-scan order.
+    fn label_islands(&mut self) {
+        self.tile_island = vec![IslandId::NONE; self.tiles.len()];
+        self.islands.clear();
+        let mut queue = std::collections::VecDeque::new();
+        for start in 0..self.tiles.len() {
+            if self.tile_island[start] != IslandId::NONE || !self.tiles[start].terrain.walkable() {
+                continue;
+            }
+            let id = IslandId(self.islands.len() as u32);
+            let (mut count, mut sum_x, mut sum_y) = (0u64, 0u64, 0u64);
+            self.tile_island[start] = id;
+            queue.push_back(start);
+            while let Some(i) = queue.pop_front() {
+                let (x, y) = self.coords(i);
+                count += 1;
+                sum_x += x as u64;
+                sum_y += y as u64;
+                for (dx, dy) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if !self.in_bounds(nx, ny) {
+                        continue;
+                    }
+                    let ni = self.index(nx, ny);
+                    if self.tile_island[ni] == IslandId::NONE && self.tiles[ni].terrain.walkable() {
+                        self.tile_island[ni] = id;
+                        queue.push_back(ni);
+                    }
+                }
+            }
+            // Centre of mass, then the island's own tile nearest to it (it may
+            // fall in a bay). Ties go to the first tile in scan order.
+            let (cx, cy) = ((sum_x / count) as i32, (sum_y / count) as i32);
+            let center = (start..self.tiles.len())
+                .filter(|&i| self.tile_island[i] == id)
+                .map(|i| self.coords(i))
+                .min_by_key(|&(x, y)| ((x - cx) * (x - cx) + (y - cy) * (y - cy), y, x))
+                .expect("an island has at least one tile");
+            self.islands.push(Island { id, land_tiles: count as u32, center });
+        }
+    }
+
+    /// The island a tile belongs to, or `None` for water and off-map tiles.
+    pub fn island_at(&self, x: i32, y: i32) -> Option<IslandId> {
+        self.in_bounds(x, y).then(|| self.tile_island[self.index(x, y)]).filter(|&id| id != IslandId::NONE)
+    }
+
+    /// The largest island (the first one on a tie), or `None` if the map has
+    /// no land at all.
+    pub fn largest_island(&self) -> Option<&Island> {
+        self.islands.iter().max_by_key(|i| (i.land_tiles, std::cmp::Reverse(i.id)))
+    }
+
+    /// `(x, y)` of a tile index.
+    pub fn coords(&self, i: usize) -> (i32, i32) {
+        ((i as u32 % self.width) as i32, (i as u32 / self.width) as i32)
     }
 
     pub fn in_bounds(&self, x: i32, y: i32) -> bool {
@@ -199,6 +267,58 @@ impl Map {
     }
 }
 
+/// The terrain of one tile, from the seed, its coordinates and the map size
+/// alone.
+fn generate_terrain(seed: u64, x: i32, y: i32, width: i32, height: i32) -> Terrain {
+    // Two octaves of value noise, 0..=255.
+    let elevation = (noise(seed, x, y, 16) * 3 + noise(seed ^ 1, x, y, 6)) / 4;
+    let moisture = noise(seed ^ 2, x, y, 12);
+    // 0 at an island's centre, 256 at its rim, growing beyond.
+    let falloff = island_falloff(seed, x, y);
+    let mut h = elevation + 150 - falloff * 160 / 256;
+    // The map's border is always sea, so no island is cut off by the edge.
+    let edge = x.min(y).min(width - 1 - x).min(height - 1 - y);
+    if edge < 3 {
+        h -= (3 - edge) * 80;
+    }
+    if h < 90 {
+        Terrain::Water
+    } else if elevation > 165 && h > 150 {
+        Terrain::Hills
+    } else if moisture > 150 {
+        Terrain::Forest
+    } else if hash2(seed ^ 3, x, y) % 14 == 0 {
+        Terrain::Berries
+    } else {
+        Terrain::Grass
+    }
+}
+
+/// How far `(x, y)` lies from the nearest island centre, scaled so 256 is
+/// that island's radius. Island centres sit one per [`ISLAND_CELL`] grid
+/// cell, jittered, and some cells are left empty, so the sea between them
+/// splits the land into several islands of different sizes.
+fn island_falloff(seed: u64, x: i32, y: i32) -> i32 {
+    let (gx, gy) = (x.div_euclid(ISLAND_CELL), y.div_euclid(ISLAND_CELL));
+    let mut best = i32::MAX;
+    for cy in gy - 1..=gy + 1 {
+        for cx in gx - 1..=gx + 1 {
+            let h = hash2(seed ^ 0x4953_4C45, cx, cy); // "ISLE"
+            if h % 100 < 15 {
+                continue; // open sea
+            }
+            let jitter = |bits: u64| (bits % (ISLAND_CELL as u64 / 2)) as i32 + ISLAND_CELL / 4;
+            let ox = cx * ISLAND_CELL + jitter(h >> 8);
+            let oy = cy * ISLAND_CELL + jitter(h >> 24);
+            // Radius 35% to 55% of a cell.
+            let r = ISLAND_CELL * (35 + ((h >> 40) % 21) as i32) / 100;
+            let (dx, dy) = (x - ox, y - oy);
+            best = best.min((dx * dx + dy * dy) * 256 / (r * r));
+        }
+    }
+    best.min(4096)
+}
+
 fn full_amount(terrain: Terrain) -> u16 {
     match terrain {
         Terrain::Forest => FOREST_WOOD,
@@ -229,6 +349,48 @@ mod tests {
         let a = Map::generate(99, 64, 64);
         let b = Map::generate(99, 64, 64);
         assert_eq!(a.tiles, b.tiles);
+        assert_eq!(a.islands, b.islands);
+        assert_eq!(a.tile_island, b.tile_island);
+    }
+
+    #[test]
+    fn several_islands_labelled_consistently() {
+        for seed in [1, 7, 12345] {
+            let m = Map::generate(seed, 128, 128);
+            assert!(m.islands.len() >= 3, "seed {seed}: only {} islands", m.islands.len());
+            let mut counts = vec![0u32; m.islands.len()];
+            for (i, tile) in m.tiles.iter().enumerate() {
+                let island = m.tile_island[i];
+                assert_eq!(island == IslandId::NONE, !tile.terrain.walkable());
+                if island != IslandId::NONE {
+                    counts[island.0 as usize] += 1;
+                    // Land next to land is on the same island.
+                    let (x, y) = m.coords(i);
+                    for (nx, ny) in [(x + 1, y), (x, y + 1)] {
+                        if let Some(other) = m.island_at(nx, ny) {
+                            assert_eq!(other, island);
+                        }
+                    }
+                }
+            }
+            for island in &m.islands {
+                assert_eq!(counts[island.id.0 as usize], island.land_tiles);
+                assert_eq!(m.island_at(island.center.0, island.center.1), Some(island.id));
+            }
+        }
+    }
+
+    #[test]
+    fn map_border_is_sea() {
+        let m = Map::generate(3, 96, 64);
+        for x in 0..96 {
+            assert_eq!(m.get(x, 0).unwrap().terrain, Terrain::Water);
+            assert_eq!(m.get(x, 63).unwrap().terrain, Terrain::Water);
+        }
+        for y in 0..64 {
+            assert_eq!(m.get(0, y).unwrap().terrain, Terrain::Water);
+            assert_eq!(m.get(95, y).unwrap().terrain, Terrain::Water);
+        }
     }
 
     #[test]
