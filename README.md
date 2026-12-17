@@ -1,6 +1,6 @@
 # Theomachy
 
-A god simulation game. Villages grow on a procedurally generated island; you
+A god simulation game. Villages grow on procedurally generated islands; you
 watch, pause, speed up time, and intervene with divine powers. The world runs
 in real time like a Paradox grand strategy game or The Sims, and is built to
 become multiplayer later.
@@ -99,11 +99,17 @@ become multiplayer later.
 | Left click | Bless the land: grass nearby becomes berry bushes |
 | Right click | Create a villager |
 | F5 / F9 | Quicksave / quickload |
+| F6 | Save a replay |
+| R | Map view: terrain, regions, islands |
 
 ## The first prototype
 
-- A 64×64 island generated from the seed: water, grass, forest, hills and
-  berry bushes.
+- A map of several islands generated from the seed (96×96 in Unity by
+  default): water, grass, forest, hills and berry bushes. The village starts
+  on the largest island.
+- The land is split into regions (provinces) of about 100 tiles that never
+  cross the sea. Unity draws them with their own colours and borders, and
+  the HUD shows the region under the mouse and how crowded it is.
 - Villagers path-find to the nearest food, wood or stone, gather it and carry
   it home to the stockpile.
 - They eat from the stockpile, starve without food, and grow old and die.
@@ -124,7 +130,8 @@ cargo run --release -p theomachy-headless -- --seed 7 --ticks 20000 --map
 
 The headless runner prints population and stockpiles over time, the final
 state hash, and with `--map` an ASCII map (`~` water, `.` grass, `T` forest,
-`^` hills, `*` berries, `@` villagers, `H` home).
+`^` hills, `*` berries, `@` villagers, `H` home). `--regions` prints the
+region map (a letter per region) and the most crowded regions.
 
 Rules to keep the simulation deterministic:
 
@@ -147,7 +154,8 @@ C# side refuses to run against a mismatched plugin with a clear error.
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the design notes (region map, chunked
 generation, simulation tiers, terrain rendering, crate choices) and the
-milestone order: islands, tribes, AI NPCs, then full world generation.
+milestone order, and [docs/ROADMAP.md](docs/ROADMAP.md) for the version plan
+to 1.0 and 2.0.
 
 ## License
 

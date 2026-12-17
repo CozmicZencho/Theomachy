@@ -53,6 +53,11 @@ Versions have three parts, for example **0.2.1**:
   micro versions before work starts; the last micro version is the one that
   meets the "done when".
 
+Minor numbers keep counting past 9: after 0.9 comes **0.10**, then 0.11 and
+so on (0.10 is later than 0.9, not equal to 0.1). The game can take 20 or
+more minor versions before 1.0; new milestones are inserted where they fit
+and the later numbers shift.
+
 After each micro version merges, set `version` in the root `Cargo.toml` to
 it and tag it (`v0.2.1`). `SIM_VERSION` is separate: it bumps whenever rules
 change, which can happen several times inside one micro version.
@@ -61,16 +66,26 @@ Each pre-1.0 minor version is one playable, tested step:
 
 | Version | Scope | Done when |
 | --- | --- | --- |
-| **0.1** | Starter: one island, villagers gather and build, Bless and Spawn, pause/speed, versioned saves, Unity renders it. | Already in `main`. Last check: run it in the Unity 6.7 editor and confirm the plugin loads. |
-| **0.2** (now) | Phase 0, multiplayer foundations: players and an empty pantheon slot per god, stamped commands, `Session` owning the clock, validation in the sim, replays, `SIM_VERSION`, one overflow behaviour. | A Unity game saves a replay, and headless reproduces its final hash on Windows, macOS and Linux in CI. |
-| **0.3** | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
-| **0.4** | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). | Two tribes on one map, each following a different god, with ownership shown in Unity. |
-| **0.5** | Milestone 3a, tribe AI: tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
+| **0.1** | Starter: one island, villagers gather and build, Bless and Spawn, pause/speed, versioned saves, Unity renders it. | Done. |
+| **0.2** | Phase 0, multiplayer foundations: players and an empty pantheon slot per god, stamped commands, `Session` owning the clock, validation in the sim, replays, `SIM_VERSION`, one overflow behaviour. | Done: a Unity replay reproduced its final hash in headless, and CI plays the golden replay on Windows, macOS and Linux. |
+| **0.3** (now) | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
+| **0.4** | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). The overpopulated modifier arrives here, per region. A second species. | Two tribes on one map, each following a different god, with ownership shown in Unity. |
+| **0.5** | Milestone 3a, tribe AI: tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. Fights are simple raids; real war comes in 0.11. | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
 | **0.6** | Milestone 3b, AI rival gods: AI gods issue the same `Command`s a human does. First real versus game: you against AI gods. Also an in-process lockstep test: two `Session`s fed the same inputs stay hash-identical. | You can play and finish a match against 3 or more AI gods. |
 | **0.7** | Milestone 4, full world generation: continents, climate, biomes, rivers, chunked generation, the background simulation tier. | A 32-god-sized world generates identically on every OS and keeps up at speed 5 within the performance budget. |
-| **0.8** | Versus game loop: divine powers and their costs, win conditions, balance against AI gods on large maps. | A full match against many AI gods ends in a win or a loss, and the numbers are tuned with headless across many seeds. |
-| **0.9** | Release candidate: content freeze, save migrations, settings, tutorial, UI polish, real play sessions kept as replay regression tests. | Everything in the 1.0 release checklist below holds. |
+| **0.8** | Milestone 5, city building: villages grow into towns and cities, with buildings, districts, roads and specialised jobs, placed by the tribes themselves (and nudged by gods). | A tribe left alone for 50,000 ticks grows a town with several kinds of buildings, shown in Unity. |
+| **0.9** | Milestone 6, scientific advancement: each people gains knowledge over time and moves through eras; discoveries unlock buildings, tools and units, and gods can inspire or suppress them. | Two tribes on one map reach different eras through play, and the difference shows in what they build. |
+| **0.10** | Milestone 7, communities and nations: tribes join into communities (chiefdoms, city leagues) and then nations, with a capital, borders made of regions, and relations between peoples (peace, tribute, alliance, rivalry). | Nations form and split on their own in headless over several seeds, with their borders shown in Unity. |
+| **0.11** | Milestone 8, war: armies raised from population, supply, battles and sieges decided in the sim, and regions changing hands, between tribes, communities and nations. Tech from 0.9 matters. | A war between two nations plays out to a peace with regions conquered, reproducibly from a replay. |
+| **0.12** | Versus game loop: divine powers and their costs, faith, win conditions, balance against AI gods on large maps. | A full match against many AI gods ends in a win or a loss, and the numbers are tuned with headless across many seeds. |
+| **0.13** | Scale and balance: late-game performance on the largest 32-god world, long-game balance across all systems. | A late-game 32-god world keeps up at speed 5 on the minimum-spec machine. |
+| **0.14** | Release candidate: content freeze, save migrations, settings, tutorial, UI polish, real play sessions kept as replay regression tests. | Everything in the 1.0 release checklist below holds. |
 | **1.0** | Single-player release. | Shipped. |
+
+More milestones can go in between (for example trade, religion and
+culture, or more species with their own art): add a row where it fits and
+renumber the ones after it. AI rival gods stay early (0.6), so every later
+system is built and balanced with AI gods using it from the start.
 
 ### 0.2 in micro versions
 
@@ -81,7 +96,16 @@ Each pre-1.0 minor version is one playable, tested step:
 | **0.2.3** | `Session` owns the clock (pause and speed) and the input queue, outside `World`; saves format 2. | Done |
 | **0.2.4** | `SIM_VERSION`, and one overflow behaviour: `overflow-checks = true` in release, so every build aborts on overflow. | Done |
 | **0.2.5** | Replay files, `theomachy-headless --record / --replay`, a checked-in golden replay played on Windows, macOS (Intel and Apple Silicon) and Linux in CI. Unity saves a replay with F6 and on quit. | Done (one PR, since the pieces depend on each other) |
-| **0.2.6** | Check in the Unity 6.7 editor: play a game, save a replay, and confirm headless reproduces its final hash. That meets the 0.2 "done when". | To do |
+| **0.2.6** | Check in the Unity 6.7 editor: play a game, save a replay, and confirm headless reproduces its final hash. That meets the 0.2 "done when". | Done |
+
+### 0.3 in micro versions
+
+| Micro | Scope | State |
+| --- | --- | --- |
+| **0.3.1** | Several islands: one possible island per 32-tile grid cell, jittered, some cells open sea, the map border always sea. Each tile's terrain is a pure function of seed, coordinates and map size. Islands labelled; the village starts on the largest. | In review |
+| **0.3.2** | Region (province) id map: a `RegionId` per land tile, regions of about 100 tiles that never span islands, a region table (island, size, centre, neighbours), and people per region for the overpopulated modifier. `headless --regions`. | In review |
+| **0.3.3** | Regions in Unity: ABI 4 exports region ids and the region table; the map draws region colours and borders (R cycles terrain, regions, islands); the HUD shows the region under the mouse. | In review |
+| **0.3.4** | Check in the Unity 6.7 editor: regions visible, and a replay saved in Unity matches in headless. CI's golden replay covers "same islands and regions on every OS". That meets the 0.3 "done when". | To do |
 
 ### Design notes for 0.3 and 0.4
 
@@ -89,8 +113,9 @@ Each pre-1.0 minor version is one playable, tested step:
   rules should stop a region from growing without limit. Instead, a future
   **overpopulated** modifier applies negative effects (for example hunger,
   sickness, unrest or slower work) when too many people crowd one area. It is
-  measured per region once the region map exists (0.3), and applies per tribe
-  once tribes exist (0.4). Like every rule, it is computed in the sim from
+  measured per region: since 0.3.2, `World::region_populations` counts the
+  people in each region, and crowding is people per land tile of a region.
+  The rule itself arrives with tribes (0.4) and applies per tribe too. Like every rule, it is computed in the sim from
   game state and tuned with headless.
 
 ### Species (humanoid races)
@@ -112,7 +137,7 @@ take far longer than rules, species are **sim data first, art later**:
 
 Suggested order: the second species arrives with tribes (0.4), so different
 tribes can be different species; species traits that matter for AI and war
-arrive with 0.5 and 0.8; real models come whenever art is ready, at any point.
+arrive with 0.5, 0.11 and 0.12; real models come whenever art is ready, at any point.
 
 After 1.0: 1.x updates fix bugs and add content (each rules change bumps
 `SIM_VERSION`), while 2.0 work (Phase 2 below) starts on a branch. Public
@@ -160,8 +185,10 @@ three desktop OSes.
 
 ## Phase 1: content milestones toward 1.0
 
-The existing order stays: **islands + region map → tribes → AI NPCs → full
-world generation.** Each milestone keeps these multiplayer rules:
+The order: **islands + region map → tribes → AI NPCs and AI rival gods →
+full world generation → city building → scientific advancement →
+communities and nations → war.** Each milestone keeps these multiplayer
+rules:
 
 - Anything a god does is a `Command` from a `PlayerId`, including AI gods.
   An AI god is "a player whose commands come from code inside the sim", so
@@ -181,7 +208,7 @@ world generation.** Each milestone keeps these multiplayer rules:
 ## 1.0 release checklist
 
 - Phase 0 done and the cross-platform replay check green in CI.
-- Milestones 1 to 4 playable in Unity, with AI rival gods using the same
+- Milestones 1 to 8 playable in Unity, with AI rival gods using the same
   command path a human uses.
 - Save/load works mid-game; old saves fail with a clear message.
 - Every UI action goes through a `Command`; no game rule lives in C#.

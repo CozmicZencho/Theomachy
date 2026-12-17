@@ -133,21 +133,21 @@ dependencies = [
 
 [[package]]
 name = "theomachy-ffi"
-version = "0.2.5"
+version = "0.3.3"
 dependencies = [
  "theomachy-sim",
 ]
 
 [[package]]
 name = "theomachy-headless"
-version = "0.2.5"
+version = "0.3.3"
 dependencies = [
  "theomachy-sim",
 ]
 
 [[package]]
 name = "theomachy-sim"
-version = "0.2.5"
+version = "0.3.3"
 dependencies = [
  "postcard",
  "rand_chacha",
