@@ -17,13 +17,21 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
 
-  # The plugin must build on every desktop platform Unity runs on.
+  # The plugin must build on every desktop platform Unity runs on, and the
+  # sim must give bit-identical results on all of them: each one plays the
+  # checked-in golden replay in a release build and fails if any state hash
+  # differs from the recording. See core/replays/README.md.
   plugin:
+    name: plugin + determinism (${{ matrix.os }})
     strategy:
+      fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # macos-latest is Apple Silicon (arm64); macos-15-intel is x86_64.
+        os: [windows-latest, macos-latest, macos-15-intel, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build -p theomachy-ffi --release
+      - name: Golden replay gives the same hashes
+        run: cargo run --release -p theomachy-headless -- --replay core/replays/golden.threplay

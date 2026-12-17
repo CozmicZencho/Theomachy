@@ -3,7 +3,7 @@ resolver = "2"
 members = ["core/sim", "core/ffi", "core/headless"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.5"
 edition = "2021"
 license = "MIT"
 rust-version = "1.75"
@@ -13,6 +13,11 @@ rust-version = "1.75"
 panic = "abort"
 lto = "thin"
 codegen-units = 1
+# One integer-overflow behaviour everywhere: overflow aborts, in release just
+# like in debug. Without this, debug aborts and release silently wraps, so the
+# same game could play out differently between builds. Arithmetic that is
+# meant to wrap (hashes, counters) must say so with `wrapping_*`.
+overflow-checks = true
 
 [profile.dev]
 panic = "abort"

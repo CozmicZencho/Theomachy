@@ -9,17 +9,40 @@
 //! - no floating point in simulation state or logic;
 //! - all randomness comes from the seeded [`Rng`] stored in the world;
 //! - no `HashMap`/`HashSet` iteration (their order is randomised);
-//! - player input only enters through [`Command`]s, applied at tick boundaries.
+//! - player input only enters as stamped [`Input`]s, applied at tick boundaries.
+//!
+//! [`World`] is pure game state. Pacing (pause and speed), the input queue and
+//! the replay log live in a [`Session`], which drives a world.
 
 pub mod clock;
+pub mod input;
 pub mod map;
+pub mod player;
+pub mod replay;
 pub mod rng;
 pub mod save;
+pub mod session;
+pub mod species;
 
 pub use clock::Clock;
+pub use input::{Input, RejectReason, Rejection};
 pub use map::{Map, Resource, Terrain, Tile};
+pub use player::{GameSetup, PantheonId, Player, PlayerId, PlayerKind, PlayerSetup, MAX_PLAYERS};
+pub use replay::{Replay, ReplayError, ReplayReport};
 pub use rng::Rng;
 pub use save::{LoadError, SAVE_FORMAT_VERSION};
+pub use session::Session;
+pub use species::{SpeciesId, SpeciesTraits, SPECIES};
+
+/// The rules version. Two builds with the same `SIM_VERSION` turn the same
+/// setup and inputs into the same game, bit for bit. Saves, replays and (in
+/// 2.0) the multiplayer handshake refuse a different one.
+///
+/// Bump it whenever simulation behaviour changes, even if no struct changes
+/// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
+/// The golden replay test fails when behaviour changes, as a reminder; then
+/// bump this and re-record the golden replay (see `core/replays/README.md`).
+pub const SIM_VERSION: u32 = 1;
 
 use serde::{Deserialize, Serialize};
 
@@ -33,9 +56,6 @@ pub const CARRY_CAPACITY: u16 = 5;
 pub const EAT_AT_HUNGER: u16 = 150;
 /// Hunger at which a villager starves.
 pub const STARVE_AT_HUNGER: u16 = 600;
-/// Shortest natural lifespan in ticks; each villager gets a random extra.
-pub const MIN_LIFESPAN: u32 = 6_000;
-pub const LIFESPAN_SPREAD: u32 = 3_000;
 /// How often the village checks whether it can grow.
 pub const GROWTH_INTERVAL: u64 = 40;
 /// Food spent to raise a new villager.
@@ -48,9 +68,11 @@ pub const HOUSE_STONE_COST: u32 = 10;
 /// Ticks between berry bushes regrowing one unit of food.
 pub const BERRY_REGROW_INTERVAL: u64 = 25;
 pub const STARTING_VILLAGERS: u32 = 5;
+/// Tiles a blessing reaches in each direction (a 5x5 square).
+pub const BLESS_RADIUS: i32 = 2;
 
-/// Player input. Commands are queued and applied at the start of the next
-/// tick, in the order received, so every peer applies them identically.
+/// What a god wants to do. It reaches the world wrapped in an [`Input`] that
+/// says who sent it and for which tick; the world validates it first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
     /// Divine creation: a new villager appears at (or near) the tile.
@@ -72,6 +94,7 @@ pub enum Activity {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Villager {
     pub id: u32,
+    pub species: SpeciesId,
     pub x: i32,
     pub y: i32,
     pub activity: Activity,
@@ -124,6 +147,18 @@ impl Stockpile {
     }
 }
 
+/// The settlement. Today there is one, owned by player 0; tribes (0.4) turn
+/// this into many, each owned by a god.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Village {
+    pub owner: PlayerId,
+    /// The species born here.
+    pub species: SpeciesId,
+    pub home: (i32, i32),
+    pub stockpile: Stockpile,
+    pub housing: u32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stats {
     pub births: u32,
@@ -131,41 +166,53 @@ pub struct Stats {
     pub houses: u32,
 }
 
-/// The whole simulation state, plus the clock that paces it.
+/// The whole simulation state and nothing else: no clock, no input queue.
+/// Everything here is deterministic game state that every peer must agree on.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct World {
     pub seed: u64,
     pub tick: u64,
     pub map: Map,
-    pub home: (i32, i32),
+    /// Seat `i` is `PlayerId(i)`. Between 1 and [`MAX_PLAYERS`] gods.
+    pub players: Vec<Player>,
+    pub village: Village,
     pub villagers: Vec<Villager>,
-    pub stockpile: Stockpile,
-    pub housing: u32,
     pub stats: Stats,
-    pub clock: Clock,
     rng: Rng,
     next_villager_id: u32,
-    pending: Vec<Command>,
 }
 
 impl World {
+    /// A single-player world: one human god.
     pub fn new(seed: u64, width: u32, height: u32) -> Self {
-        let map = Map::generate(seed, width, height);
+        Self::from_setup(&GameSetup::single_player(seed, width, height))
+    }
+
+    pub fn from_setup(setup: &GameSetup) -> Self {
+        let seed = setup.seed;
+        let map = Map::generate(seed, setup.width, setup.height);
         let center = (map.width as i32 / 2, map.height as i32 / 2);
         let home = map.nearest_walkable(center.0, center.1).unwrap_or(center);
+        let players = (0u8..)
+            .zip(setup.seats())
+            .map(|(i, seat)| Player { id: PlayerId(i), kind: seat.kind, pantheon: None })
+            .collect();
         let mut world = World {
             seed,
             tick: 0,
             map,
-            home,
+            players,
+            village: Village {
+                owner: PlayerId(0),
+                species: SpeciesId::HUMAN,
+                home,
+                stockpile: Stockpile { food: 30, wood: 0, stone: 0 },
+                housing: START_HOUSING,
+            },
             villagers: Vec::new(),
-            stockpile: Stockpile { food: 30, wood: 0, stone: 0 },
-            housing: START_HOUSING,
             stats: Stats::default(),
-            clock: Clock::default(),
             rng: Rng::new(seed),
             next_villager_id: 1,
-            pending: Vec::new(),
         };
         for _ in 0..STARTING_VILLAGERS {
             world.spawn_villager(home.0, home.1);
@@ -178,25 +225,26 @@ impl World {
         self.villagers.len() as u32
     }
 
-    /// Queues a command for the start of the next tick.
-    pub fn queue(&mut self, command: Command) {
-        self.pending.push(command);
+    pub fn player(&self, id: PlayerId) -> Option<&Player> {
+        self.players.get(id.0 as usize)
     }
 
-    /// Feeds wall time to the clock and runs however many ticks are due.
-    /// Returns the number of ticks run.
-    pub fn advance(&mut self, elapsed_micros: u64) -> u32 {
-        let ticks = self.clock.advance(elapsed_micros);
-        for _ in 0..ticks {
-            self.step();
-        }
-        ticks
-    }
-
-    /// Runs exactly one simulation tick.
-    pub fn step(&mut self) {
-        for command in std::mem::take(&mut self.pending) {
-            self.apply(command);
+    /// Runs exactly one simulation tick. `inputs` are the inputs scheduled for
+    /// this tick, in any order: they are sorted by `(player, seq)` and applied
+    /// first. Inputs for another tick, and inputs that break the rules, are
+    /// refused and returned, and change nothing.
+    pub fn step(&mut self, inputs: &[Input]) -> Vec<Rejection> {
+        let mut rejections = Vec::new();
+        if !inputs.is_empty() {
+            let mut ordered = inputs.to_vec();
+            ordered.sort_by_key(Input::order_key);
+            for input in ordered {
+                let result =
+                    if input.tick == self.tick { self.apply(input) } else { Err(RejectReason::TooLate) };
+                if let Err(reason) = result {
+                    rejections.push(Rejection { input, reason });
+                }
+            }
         }
 
         let mut alive = Vec::with_capacity(self.villagers.len());
@@ -216,34 +264,57 @@ impl World {
             self.grow_village();
         }
         self.tick += 1;
+        rejections
     }
 
-    fn apply(&mut self, command: Command) {
-        match command {
+    /// Checks an input against the rules and applies it, or says why not.
+    /// Must not change any state when it returns an error.
+    fn apply(&mut self, input: Input) -> Result<(), RejectReason> {
+        if self.player(input.player).is_none() {
+            return Err(RejectReason::UnknownPlayer);
+        }
+        match input.command {
             Command::SpawnVillager { x, y } => {
-                if let Some((x, y)) = self.map.nearest_walkable(x, y) {
-                    self.spawn_villager(x, y);
+                if !self.map.in_bounds(x, y) {
+                    return Err(RejectReason::OutOfBounds);
                 }
+                if self.village.owner != input.player {
+                    return Err(RejectReason::NotYourVillage);
+                }
+                let (x, y) = self.map.nearest_walkable(x, y).ok_or(RejectReason::NoLandNearby)?;
+                self.spawn_villager(x, y);
             }
             Command::Bless { x, y } => {
-                for dy in -2..=2 {
-                    for dx in -2..=2 {
+                if !self.map.in_bounds(x, y) {
+                    return Err(RejectReason::OutOfBounds);
+                }
+                let mut blessed = false;
+                for dy in -BLESS_RADIUS..=BLESS_RADIUS {
+                    for dx in -BLESS_RADIUS..=BLESS_RADIUS {
                         let (tx, ty) = (x + dx, y + dy);
                         if self.map.get(tx, ty).is_some_and(|t| t.terrain == Terrain::Grass) {
                             self.map.set_terrain(tx, ty, Terrain::Berries);
+                            blessed = true;
                         }
                     }
                 }
+                if !blessed {
+                    return Err(RejectReason::NothingToBless);
+                }
             }
         }
+        Ok(())
     }
 
     fn spawn_villager(&mut self, x: i32, y: i32) {
         let id = self.next_villager_id;
         self.next_villager_id += 1;
-        let lifespan = MIN_LIFESPAN + self.rng.below(LIFESPAN_SPREAD);
+        let species = self.village.species;
+        let traits = species.traits();
+        let lifespan = traits.min_lifespan + self.rng.below(traits.lifespan_spread);
         self.villagers.push(Villager {
             id,
+            species,
             x,
             y,
             activity: Activity::Idle,
@@ -263,8 +334,8 @@ impl World {
     fn update_villager(&mut self, v: &mut Villager) -> bool {
         v.age += 1;
         v.hunger = v.hunger.saturating_add(1);
-        if v.hunger >= EAT_AT_HUNGER && self.stockpile.food > 0 {
-            self.stockpile.food -= 1;
+        if v.hunger >= EAT_AT_HUNGER && self.village.stockpile.food > 0 {
+            self.village.stockpile.food -= 1;
             v.hunger = 0;
         }
         if v.hunger >= STARVE_AT_HUNGER || v.age >= v.lifespan {
@@ -302,7 +373,7 @@ impl World {
         // Food first when the larder is thin. Otherwise a quarter of the
         // villagers (by id) cut wood and a quarter quarry stone, until there is
         // enough banked for a couple of houses; everyone else gathers food.
-        let s = self.stockpile;
+        let s = self.village.stockpile;
         let hungry_village = s.food < 10 + self.population() * 4;
         v.job = match v.id % 4 {
             _ if hungry_village => Resource::Food,
@@ -333,7 +404,7 @@ impl World {
             }
             Activity::Returning => {
                 if let Some((resource, amount)) = v.carrying.take() {
-                    self.stockpile.add(resource, amount as u32);
+                    self.village.stockpile.add(resource, amount as u32);
                 }
                 v.activity = Activity::Idle;
             }
@@ -362,7 +433,7 @@ impl World {
             self.map.set_terrain(v.x, v.y, Terrain::Grass);
         }
         v.carrying = Some((resource, n));
-        let home = self.home;
+        let home = self.village.home;
         match self.map.find_path((v.x, v.y), |x, y, _| (x, y) == home) {
             Some(path) => {
                 v.path = path;
@@ -385,20 +456,19 @@ impl World {
     }
 
     fn grow_village(&mut self) {
-        let s = &mut self.stockpile;
-        if self.villagers.len() as u32 + 2 >= self.housing
-            && s.wood >= HOUSE_WOOD_COST
-            && s.stone >= HOUSE_STONE_COST
-        {
+        let population = self.population();
+        let village = &mut self.village;
+        let s = &mut village.stockpile;
+        if population + 2 >= village.housing && s.wood >= HOUSE_WOOD_COST && s.stone >= HOUSE_STONE_COST {
             s.wood -= HOUSE_WOOD_COST;
             s.stone -= HOUSE_STONE_COST;
-            self.housing += HOUSE_CAPACITY;
+            village.housing += HOUSE_CAPACITY;
             self.stats.houses += 1;
         }
-        let reserve = self.population() * 2;
-        if self.population() < self.housing && self.stockpile.food >= BIRTH_FOOD_COST + reserve {
-            self.stockpile.food -= BIRTH_FOOD_COST;
-            let (x, y) = self.home;
+        let reserve = population * 2;
+        if population < village.housing && village.stockpile.food >= BIRTH_FOOD_COST + reserve {
+            village.stockpile.food -= BIRTH_FOOD_COST;
+            let (x, y) = village.home;
             self.spawn_villager(x, y);
         }
     }
@@ -411,12 +481,19 @@ impl World {
         h.u64(self.tick);
         h.u64(self.rng.fingerprint());
         h.u32(self.next_villager_id);
+        h.u32(self.players.len() as u32);
+        for p in &self.players {
+            h.u32(p.id.0 as u32);
+            h.u32(p.kind as u32);
+            h.u32(p.pantheon.map_or(0, |id| id.0 as u32 + 1));
+        }
         for t in &self.map.tiles {
             h.u32(t.terrain as u32);
             h.u32(t.amount as u32);
         }
         for v in &self.villagers {
             h.u32(v.id);
+            h.u32(v.species.0 as u32);
             h.u32(v.x as u32);
             h.u32(v.y as u32);
             h.u32(v.activity as u32);
@@ -429,10 +506,15 @@ impl World {
             h.u32(v.age);
             h.u32(v.lifespan);
         }
-        h.u32(self.stockpile.food);
-        h.u32(self.stockpile.wood);
-        h.u32(self.stockpile.stone);
-        h.u32(self.housing);
+        let village = &self.village;
+        h.u32(village.owner.0 as u32);
+        h.u32(village.species.0 as u32);
+        h.u32(village.home.0 as u32);
+        h.u32(village.home.1 as u32);
+        h.u32(village.stockpile.food);
+        h.u32(village.stockpile.wood);
+        h.u32(village.stockpile.stone);
+        h.u32(village.housing);
         h.0
     }
 }
@@ -459,10 +541,16 @@ impl Fnv {
 mod tests {
     use super::*;
 
+    const P0: PlayerId = PlayerId(0);
+
     fn run(world: &mut World, ticks: u32) {
         for _ in 0..ticks {
-            world.step();
+            world.step(&[]);
         }
+    }
+
+    fn input(world: &World, player: PlayerId, seq: u32, command: Command) -> Input {
+        Input { tick: world.tick, player, seq, command }
     }
 
     #[test]
@@ -477,31 +565,53 @@ mod tests {
     }
 
     #[test]
-    fn same_commands_same_history() {
+    fn same_inputs_same_history() {
         let mut a = World::new(7, 64, 64);
         let mut b = World::new(7, 64, 64);
         for w in [&mut a, &mut b] {
             run(w, 200);
-            w.queue(Command::SpawnVillager { x: 10, y: 10 });
-            w.queue(Command::Bless { x: 32, y: 32 });
+            let inputs = [
+                input(w, P0, 0, Command::SpawnVillager { x: 10, y: 10 }),
+                input(w, P0, 1, Command::Bless { x: 32, y: 32 }),
+            ];
+            w.step(&inputs);
             run(w, 2000);
         }
         assert_eq!(a.state_hash(), b.state_hash());
     }
 
     #[test]
-    fn frame_timing_does_not_change_results() {
-        // 60 fps vs 30 fps for the same wall time must give the same state.
-        let mut a = World::new(11, 64, 64);
-        let mut b = World::new(11, 64, 64);
-        for _ in 0..600 {
-            a.advance(16_667);
-        }
-        for _ in 0..300 {
-            b.advance(33_334);
-        }
-        assert_eq!(a.tick, b.tick);
+    fn input_arrival_order_does_not_matter() {
+        let setup = GameSetup::with_ai_gods(9, 64, 64, 3);
+        let mut a = World::from_setup(&setup);
+        let mut b = World::from_setup(&setup);
+        let (hx, hy) = a.village.home;
+        let inputs = [
+            input(&a, PlayerId(2), 0, Command::Bless { x: hx + 4, y: hy }),
+            input(&a, P0, 1, Command::SpawnVillager { x: hx, y: hy }),
+            input(&a, P0, 0, Command::Bless { x: hx - 4, y: hy }),
+            input(&a, PlayerId(1), 0, Command::Bless { x: hx, y: hy + 4 }),
+        ];
+        let mut reversed = inputs;
+        reversed.reverse();
+        a.step(&inputs);
+        b.step(&reversed);
+        run(&mut a, 500);
+        run(&mut b, 500);
         assert_eq!(a.state_hash(), b.state_hash());
+    }
+
+    #[test]
+    fn up_to_32_gods_with_empty_pantheons() {
+        let w = World::from_setup(&GameSetup::with_ai_gods(1, 32, 32, 100));
+        assert_eq!(w.players.len(), MAX_PLAYERS);
+        assert_eq!(w.players[0].kind, PlayerKind::Human);
+        assert!(w.players[1..].iter().all(|p| p.kind == PlayerKind::Ai));
+        assert!(w.players.iter().enumerate().all(|(i, p)| p.id == PlayerId(i as u8)));
+        assert!(w.players.iter().all(|p| p.pantheon.is_none()));
+
+        let empty = GameSetup { players: Vec::new(), ..GameSetup::single_player(1, 32, 32) };
+        assert_eq!(World::from_setup(&empty).players.len(), 1);
     }
 
     #[test]
@@ -511,7 +621,8 @@ mod tests {
         run(&mut w, 3000);
         assert!(w.population() > start, "population {} did not grow from {}", w.population(), start);
         assert!(w.stats.births > 0);
-        assert!(w.stockpile.wood + w.stockpile.stone + w.stats.houses > 0, "nobody gathered wood or stone");
+        let s = w.village.stockpile;
+        assert!(s.wood + s.stone + w.stats.houses > 0, "nobody gathered wood or stone");
     }
 
     #[test]
@@ -527,28 +638,65 @@ mod tests {
     fn spawn_command_adds_a_villager() {
         let mut w = World::new(3, 64, 64);
         let before = w.population();
-        w.queue(Command::SpawnVillager { x: w.home.0, y: w.home.1 });
-        w.step();
+        let (hx, hy) = w.village.home;
+        let rejected = w.step(&[input(&w, P0, 0, Command::SpawnVillager { x: hx, y: hy })]);
+        assert!(rejected.is_empty());
         assert!(w.population() > before);
     }
 
     #[test]
     fn bless_turns_grass_into_berries() {
         let mut w = World::new(3, 64, 64);
-        let (hx, hy) = w.home;
+        let (hx, hy) = w.village.home;
         w.map.set_terrain(hx + 1, hy, Terrain::Grass);
         let rev = w.map.revision;
-        w.queue(Command::Bless { x: hx, y: hy });
-        w.step();
+        let rejected = w.step(&[input(&w, P0, 0, Command::Bless { x: hx, y: hy })]);
+        assert!(rejected.is_empty());
         assert_eq!(w.map.get(hx + 1, hy).unwrap().terrain, Terrain::Berries);
         assert_ne!(w.map.revision, rev);
     }
 
     #[test]
-    fn paused_world_does_not_tick() {
-        let mut w = World::new(1, 32, 32);
-        w.clock.set_paused(true);
-        assert_eq!(w.advance(5_000_000), 0);
-        assert_eq!(w.tick, 0);
+    fn invalid_inputs_are_rejected_and_change_nothing() {
+        let setup = GameSetup::with_ai_gods(5, 32, 32, 1);
+        let mut w = World::from_setup(&setup);
+        let mut control = World::from_setup(&setup);
+        let (hx, hy) = w.village.home;
+        let tick = w.tick;
+        let cases = [
+            (PlayerId(7), Command::Bless { x: hx, y: hy }, RejectReason::UnknownPlayer),
+            (P0, Command::Bless { x: i32::MAX, y: i32::MIN }, RejectReason::OutOfBounds),
+            (P0, Command::SpawnVillager { x: -1, y: 0 }, RejectReason::OutOfBounds),
+            (PlayerId(1), Command::SpawnVillager { x: hx, y: hy }, RejectReason::NotYourVillage),
+        ];
+        let inputs: Vec<Input> = (0u32..)
+            .zip(cases)
+            .map(|(seq, (player, command, _))| Input { tick, player, seq, command })
+            .collect();
+        let rejected = w.step(&inputs);
+        let reasons: Vec<RejectReason> = rejected.iter().map(|r| r.reason).collect();
+        let mut expected: Vec<(PlayerId, u32, RejectReason)> =
+            (0u32..).zip(cases).map(|(seq, (p, _, reason))| (p, seq, reason)).collect();
+        expected.sort_by_key(|&(p, seq, _)| (p, seq));
+        assert_eq!(reasons, expected.iter().map(|e| e.2).collect::<Vec<_>>());
+
+        // A late input is refused too.
+        let late = Input { tick, player: P0, seq: 9, command: Command::Bless { x: hx, y: hy } };
+        assert_eq!(w.step(&[late])[0].reason, RejectReason::TooLate);
+
+        run(&mut control, 2);
+        assert_eq!(w.state_hash(), control.state_hash());
+    }
+
+    #[test]
+    fn blessing_water_is_rejected() {
+        let mut w = World::new(4, 32, 32);
+        for y in 0..5 {
+            for x in 0..5 {
+                w.map.set_terrain(x, y, Terrain::Water);
+            }
+        }
+        let rejected = w.step(&[input(&w, P0, 0, Command::Bless { x: 2, y: 2 })]);
+        assert_eq!(rejected[0].reason, RejectReason::NothingToBless);
     }
 }

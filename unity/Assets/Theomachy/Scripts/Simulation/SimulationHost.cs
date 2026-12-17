@@ -2,7 +2,8 @@
 //
 // Unity never decides *what* happens in the world; it only tells the Rust core
 // how much real time has passed and forwards player commands. Pause and speed
-// live in the core's clock, so the same rules apply later when a server runs it.
+// live in the core's session clock, outside the world state, so later a server
+// can own them. Every command is stamped with the local god's player id.
 
 using System;
 using System.IO;
@@ -18,6 +19,9 @@ namespace Theomachy.Simulation
 
         [Range(16, 256)] public int mapWidth = 64;
         [Range(16, 256)] public int mapHeight = 64;
+
+        [Tooltip("AI rival gods (players 1 and up). They issue no commands yet.")]
+        [Range(0, 31)] public int aiGods = 0;
 
         public NativeSim Sim { get; private set; }
 
@@ -36,7 +40,7 @@ namespace Theomachy.Simulation
         {
             try
             {
-                Sim = new NativeSim(seed, mapWidth, mapHeight);
+                Sim = new NativeSim(seed, mapWidth, mapHeight, aiGods);
                 Stats = Sim.GetStats();
             }
             catch (DllNotFoundException)
@@ -59,8 +63,17 @@ namespace Theomachy.Simulation
             // Unscaled time: the simulation has its own speed control, so it
             // must not also be affected by Time.timeScale.
             Sim.Advance(Time.unscaledDeltaTime);
+            var previous = Stats;
             Stats = Sim.GetStats();
+            if (Stats.RejectedCommands != previous.RejectedCommands && Sim.TryGetLastRejection(out var r))
+            {
+                LastRejection = $"{r.Command} refused: {r.Describe()}";
+                Debug.Log($"Tick {r.Tick}: {LastRejection}");
+            }
         }
+
+        /// <summary>Why the sim last refused one of the player's commands, for the HUD.</summary>
+        public string LastRejection { get; private set; }
 
         void HandleInput()
         {
@@ -71,6 +84,7 @@ namespace Theomachy.Simulation
             if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) SetSpeed(Stats.Speed - 1);
             if (Input.GetKeyDown(KeyCode.F5)) QuickSave();
             if (Input.GetKeyDown(KeyCode.F9)) QuickLoad();
+            if (Input.GetKeyDown(KeyCode.F6)) SaveReplay();
 
             // Divine powers. Left click blesses the land, right click creates a villager.
             var cam = Camera.main;
@@ -112,16 +126,39 @@ namespace Theomachy.Simulation
             var loaded = NativeSim.Load(File.ReadAllBytes(QuickSavePath));
             if (loaded == null)
             {
-                Debug.LogWarning("Quicksave is from an incompatible version or damaged.");
+                Debug.LogWarning($"Quicksave is from another version (this build is sim version {NativeSim.SimVersion}) or damaged.");
                 return;
             }
+            // Pause and speed are not part of a save; keep the current pace.
+            var pace = Stats;
             Sim.Dispose();
             Sim = loaded;
+            Sim.SetSpeed(pace.Speed);
+            Sim.SetPaused(pace.IsPaused);
             Stats = Sim.GetStats();
+        }
+
+        string ReplayFolder => Path.Combine(Application.persistentDataPath, "replays");
+
+        /// <summary>
+        /// Writes the game so far as a replay. Check it with
+        /// <c>cargo run --release -p theomachy-headless -- --replay FILE</c>.
+        /// </summary>
+        public string SaveReplay(string name = null)
+        {
+            if (Sim == null) return null;
+            Directory.CreateDirectory(ReplayFolder);
+            name ??= $"replay-{DateTime.Now:yyyyMMdd-HHmmss}";
+            string path = Path.Combine(ReplayFolder, name + ".threplay");
+            File.WriteAllBytes(path, Sim.SaveReplay());
+            Debug.Log($"Saved replay of ticks 0-{Stats.Tick} (state hash {Sim.StateHash:x16}) to {path}");
+            return path;
         }
 
         void OnDestroy()
         {
+            // Keep the last session as a replay, so a desync or bug can be reproduced.
+            if (Sim != null && Stats.Tick > 0) SaveReplay("last");
             Sim?.Dispose();
             Sim = null;
         }

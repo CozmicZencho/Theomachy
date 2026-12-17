@@ -23,7 +23,8 @@ Already multiplayer-ready:
   hash test.
 - `core/headless` runs the sim without Unity and is meant to become the server.
 
-Missing, and much cheaper to add now than after four milestones of content:
+Missing, and much cheaper to add now than after four milestones of content
+(all closed in 0.2.1 to 0.2.5; kept here for the reasoning):
 
 | Gap | Why it matters for 2.0 |
 | --- | --- |
@@ -38,15 +39,30 @@ Missing, and much cheaper to add now than after four milestones of content:
 
 ## Version plan: 0.1 to 1.0
 
-Each pre-1.0 version is one playable, tested step. A version is done when
-its "done when" holds and CI is green; then bump `version` in the root
-`Cargo.toml` and tag it. `SIM_VERSION` is separate and bumps whenever rules
-change, which can happen several times inside one version.
+### Version numbers: major.minor.micro
+
+Versions have three parts, for example **0.2.1**:
+
+- **Major** (the `1` in 1.0): a full release. 1.0 is single-player, 2.0 adds
+  multiplayer.
+- **Minor** (the `2` in 0.2): one playable, tested step toward the next
+  release, as in the table below. A minor version is done when its "done
+  when" holds and CI is green.
+- **Micro** (the `1` in 0.2.1): one small, self-contained piece of a minor
+  version, merged on its own with CI green. Each minor version is split into
+  micro versions before work starts; the last micro version is the one that
+  meets the "done when".
+
+After each micro version merges, set `version` in the root `Cargo.toml` to
+it and tag it (`v0.2.1`). `SIM_VERSION` is separate: it bumps whenever rules
+change, which can happen several times inside one micro version.
+
+Each pre-1.0 minor version is one playable, tested step:
 
 | Version | Scope | Done when |
 | --- | --- | --- |
-| **0.1** (now) | Starter: one island, villagers gather and build, Bless and Spawn, pause/speed, versioned saves, Unity renders it. | Already in `main`. Last check: run it in the Unity 6.7 editor and confirm the plugin loads. |
-| **0.2** | Phase 0, multiplayer foundations: players and an empty pantheon slot per god, stamped commands, `Session` owning the clock, validation in the sim, replays, `SIM_VERSION`, one overflow behaviour. | A Unity game saves a replay, and headless reproduces its final hash on Windows, macOS and Linux in CI. |
+| **0.1** | Starter: one island, villagers gather and build, Bless and Spawn, pause/speed, versioned saves, Unity renders it. | Already in `main`. Last check: run it in the Unity 6.7 editor and confirm the plugin loads. |
+| **0.2** (now) | Phase 0, multiplayer foundations: players and an empty pantheon slot per god, stamped commands, `Session` owning the clock, validation in the sim, replays, `SIM_VERSION`, one overflow behaviour. | A Unity game saves a replay, and headless reproduces its final hash on Windows, macOS and Linux in CI. |
 | **0.3** | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
 | **0.4** | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). | Two tribes on one map, each following a different god, with ownership shown in Unity. |
 | **0.5** | Milestone 3a, tribe AI: tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
@@ -56,11 +72,55 @@ change, which can happen several times inside one version.
 | **0.9** | Release candidate: content freeze, save migrations, settings, tutorial, UI polish, real play sessions kept as replay regression tests. | Everything in the 1.0 release checklist below holds. |
 | **1.0** | Single-player release. | Shipped. |
 
+### 0.2 in micro versions
+
+| Micro | Scope | State |
+| --- | --- | --- |
+| **0.2.1** | Players as data: `PlayerId`, up to 32 gods per match, an empty pantheon slot per god, the village records its owner. Species as data: a `SpeciesId` per villager and village, with a trait table (only Human so far). | Done |
+| **0.2.2** | Stamped inputs `{ tick, player, seq, command }`, applied sorted by `(player, seq)`, and validation in the sim with a reason for every refusal. | Done |
+| **0.2.3** | `Session` owns the clock (pause and speed) and the input queue, outside `World`; saves format 2. | Done |
+| **0.2.4** | `SIM_VERSION`, and one overflow behaviour: `overflow-checks = true` in release, so every build aborts on overflow. | Done |
+| **0.2.5** | Replay files, `theomachy-headless --record / --replay`, a checked-in golden replay played on Windows, macOS (Intel and Apple Silicon) and Linux in CI. Unity saves a replay with F6 and on quit. | Done (one PR, since the pieces depend on each other) |
+| **0.2.6** | Check in the Unity 6.7 editor: play a game, save a replay, and confirm headless reproduces its final hash. That meets the 0.2 "done when". | To do |
+
+### Design notes for 0.3 and 0.4
+
+- **No hard population cap.** Housing paces births today, but nothing in the
+  rules should stop a region from growing without limit. Instead, a future
+  **overpopulated** modifier applies negative effects (for example hunger,
+  sickness, unrest or slower work) when too many people crowd one area. It is
+  measured per region once the region map exists (0.3), and applies per tribe
+  once tribes exist (0.4). Like every rule, it is computed in the sim from
+  game state and tuned with headless.
+
+### Species (humanoid races)
+
+The world will hold several humanoid species, for example lizardfolk,
+beast-folk and green-skinned peoples, each with its own models. Because models
+take far longer than rules, species are **sim data first, art later**:
+
+- Every villager carries a `SpeciesId` (from 0.2.1), and a village or tribe
+  records the species born there. What makes species differ (lifespan today;
+  later size, diet, fertility, preferred terrain, strengths and weaknesses)
+  lives in the `SPECIES` trait table in `core/sim/src/species.rs`, as
+  integers. Adding a species is a new table row plus a `SIM_VERSION` bump.
+- Unity only maps a species id to a model. Until a species has art, it uses a
+  placeholder (a tinted capsule or the human model), so a species can be
+  played and balanced in headless and in Unity long before its models exist.
+- Species names and looks are our own designs, not taken from any book or
+  game.
+
+Suggested order: the second species arrives with tribes (0.4), so different
+tribes can be different species; species traits that matter for AI and war
+arrive with 0.5 and 0.8; real models come whenever art is ready, at any point.
+
 After 1.0: 1.x updates fix bugs and add content (each rules change bumps
 `SIM_VERSION`), while 2.0 work (Phase 2 below) starts on a branch. Public
 multiplayer betas can ship as 1.x versions before 2.0 if wanted.
 
 ## Phase 0: multiplayer foundations (do before Milestone 1)
+
+Status: built in 0.2.1 to 0.2.5; the Unity check is 0.2.6.
 
 Small, mostly plumbing, and it touches every later milestone, so it goes first.
 
@@ -201,6 +261,12 @@ keeps possible.
 
 - 2.0 is **versus**: rival gods. Alliances come later as **pantheons**.
 - Up to **32 players** per match, for now.
+- Versions are **major.minor.micro** (for example 0.2.1); each minor version
+  ships as several micro versions.
+- **Species are sim data** (a `SpeciesId` plus a trait table), so art can lag
+  behind with placeholders.
+- **No hard population cap**; an "overpopulated" modifier will penalise
+  crowding instead (see the design notes for 0.3 and 0.4).
 
 ## Open questions
 
