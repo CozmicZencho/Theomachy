@@ -62,6 +62,21 @@ in Unity; the simulation never knows the zoom level.
 The core currently exports terrain type per tile. Exporting the elevation
 value it already computes is the first ABI addition this needs.
 
+### Visual theme: gods above, history below — agreed Dec 2026
+Two looks, each where it fits:
+
+- **Celestial** for menus and loading screens (the god's view from the
+  heavens): night sky, drifting starfield, faint nebulae, the rim of a world
+  glowing below, gold title type, night-blue panels with gold edges. Placeholder
+  in `unity/Assets/Theomachy/Scripts/UI/CelestialBackdrop.cs` and `MenuGui.cs`.
+- **History** for the in-game map and HUD (the mortal world): parchment, ink
+  borders, illuminated-manuscript touches, in the spirit of a grand-strategy
+  map. Not built yet; the in-game HUD is still plain IMGUI.
+
+Celestial also sets the game apart from other god games and grand-strategy
+titles, so if one look has to win somewhere, pick celestial. Like everything
+in Unity, both are presentation only and never feed the sim.
+
 ### Crates
 - **`rand_chacha`** — adopted. `Rng` wraps `ChaCha8Rng`, whose output per seed
   is covered by the crate's stability promise, and it serializes into saves.
