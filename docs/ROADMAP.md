@@ -43,7 +43,9 @@ Small, mostly plumbing, and it touches every later milestone, so it goes first.
 1. **Players as data.** Add `PlayerId(u8)` and a `players: Vec<Player>` in
    `World`. Move per-god state (faith/power budget later, home, stockpile
    ownership as it appears) under the player. Single-player 1.0 runs with one
-   human player plus optional AI gods.
+   human player plus optional AI gods. Size everything for up to 32 gods.
+   Also add a `pantheon: Option<PantheonId>` per player now (always `None`
+   in 1.0), so alliances later are a rules change, not a data-model rewrite.
 2. **Stamped, scheduled commands.** Wrap input as
    `Input { tick, player, seq, command }`. `World` applies inputs whose
    `tick` equals the current tick, sorted by `(player, seq)`. Single-player
@@ -128,11 +130,39 @@ Work items:
 7. Unity: a lobby UI and a networked `Session` driver. No Unity netcode
    package is needed, because Unity never decides game state.
 
+### Scaling to 32 gods
+
+Lockstep moves at the pace of the slowest peer, and with up to 32 players one
+bad connection or slow PC would stall everyone. So the server must:
+
+- give each client a deadline per tick batch; late inputs roll to a later
+  tick instead of stalling the match;
+- drop or hand to an AI god a player who stays behind, and let them rejoin
+  from a snapshot (item 6 above);
+- let input delay adapt to the worst current ping.
+
+The per-tick performance budget is measured on the **largest 32-god world**,
+since every client simulates all of it.
+
+### Pantheons (alliances, after 2.0 launch)
+
+Versus first; alliances later as **pantheons**: a group of gods of the same
+mythology who share goals. Because Phase 0 already stores a `PantheonId` per
+player, adding them later means:
+
+- `Command`s to propose, accept and leave a pantheon, decided in the sim;
+- rules that read the pantheon (shared victory, no friendly fire, shared
+  vision, shared or combined divine powers);
+- a `SIM_VERSION` bump, like any rules change.
+
+### Hidden information
+
 Known trade-off: in lockstep every client has the whole world, so a modified
-client could reveal hidden information (map hack). That is fine for co-op and
-play with friends. Ranked competitive play would later need the server to
-send each client only what that player can see, which the per-player
-knowledge rule above keeps possible.
+client could reveal hidden information (map hack). That matters more in
+versus with 32 gods than in co-op. It is acceptable for launch with friends
+and community lobbies. Ranked play would later need the server to send each
+client only what that god can see, which the per-player knowledge rule above
+keeps possible.
 
 ## Compatibility between 1.0 and 2.0
 
@@ -143,11 +173,13 @@ knowledge rule above keeps possible.
 - Any 1.x rules change that would alter outcomes bumps `SIM_VERSION`, so
   mismatched players are refused at the handshake instead of desyncing.
 
+## Decided
+
+- 2.0 is **versus**: rival gods. Alliances come later as **pantheons**.
+- Up to **32 players** per match, for now.
+
 ## Open questions
 
-- Is 2.0 versus (rival gods), co-op (shared world, shared followers), or both?
-  Phase 0 supports both, but it decides how ownership and AI gods are scoped.
-- Player count target (2 to 4, or 8+)? It sets the input delay and the
-  performance budget.
 - Is ranked competitive play planned? If so, plan the per-player visibility
-  work earlier.
+  work (server sends each client only what it can see) earlier.
+- Win conditions for 32-god versus, and for a pantheon.
