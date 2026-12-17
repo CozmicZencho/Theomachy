@@ -47,7 +47,7 @@ namespace Theomachy.View
             // Tile (x, y) covers world [x, x+1) x [y, y+1).
             quad.transform.localPosition = new Vector3(sim.Width / 2f, sim.Height / 2f, 1f);
             quad.transform.localScale = new Vector3(sim.Width, sim.Height, 1f);
-            var material = new Material(Shader.Find("Sprites/Default")) { mainTexture = _texture };
+            var material = new Material(ShaderLookup.UnlitTinted()) { mainTexture = _texture };
             quad.GetComponent<MeshRenderer>().sharedMaterial = material;
         }
 

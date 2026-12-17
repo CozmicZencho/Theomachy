@@ -35,7 +35,7 @@ namespace Theomachy.View
         {
             _host = GetComponent<SimulationHost>();
             _props = new MaterialPropertyBlock();
-            _material = new Material(Shader.Find("Sprites/Default"));
+            _material = new Material(ShaderLookup.UnlitTinted());
             if (_host.Sim == null) return;
 
             _home = MakeQuad("Home", new Color(0.9f, 0.75f, 0.2f), 1.2f);
@@ -72,9 +72,16 @@ namespace Theomachy.View
                 float y = Mathf.Lerp(v.Y, v.NextY, t) + 0.5f;
                 _pool[i].localPosition = new Vector3(x, y, 0f);
 
-                _props.SetColor("_Color", CarryColors[(int)v.Carrying & 3]);
+                SetTint(_props, CarryColors[(int)v.Carrying & 3]);
                 _renderers[i].SetPropertyBlock(_props);
             }
+        }
+
+        // Built-In and sprite shaders tint with _Color; URP Unlit uses _BaseColor.
+        static void SetTint(MaterialPropertyBlock props, Color color)
+        {
+            props.SetColor("_Color", color);
+            props.SetColor("_BaseColor", color);
         }
 
         Transform MakeQuad(string name, Color color, float scale)
@@ -87,7 +94,7 @@ namespace Theomachy.View
             var r = go.GetComponent<MeshRenderer>();
             r.sharedMaterial = _material;
             var props = new MaterialPropertyBlock();
-            props.SetColor("_Color", color);
+            SetTint(props, color);
             r.SetPropertyBlock(props);
             return go.transform;
         }
