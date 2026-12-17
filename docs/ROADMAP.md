@@ -68,8 +68,8 @@ Each pre-1.0 minor version is one playable, tested step:
 | --- | --- | --- |
 | **0.1** | Starter: one island, villagers gather and build, Bless and Spawn, pause/speed, versioned saves, Unity renders it. | Done. |
 | **0.2** | Phase 0, multiplayer foundations: players and an empty pantheon slot per god, stamped commands, `Session` owning the clock, validation in the sim, replays, `SIM_VERSION`, one overflow behaviour. | Done: a Unity replay reproduced its final hash in headless, and CI plays the golden replay on Windows, macOS and Linux. |
-| **0.3** (now) | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
-| **0.4** | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). The overpopulated modifier arrives here, per region. A second species. | Two tribes on one map, each following a different god, with ownership shown in Unity. |
+| **0.3** (done) | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
+| **0.4** (next) | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). The overpopulated modifier arrives here, per region. A second species. | Two tribes on one map, each following a different god, with ownership shown in Unity. |
 | **0.5** | Milestone 3a, tribe AI: tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. Fights are simple raids; real war comes in 0.11. | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
 | **0.6** | Milestone 3b, AI rival gods: AI gods issue the same `Command`s a human does. First real versus game: you against AI gods. Also an in-process lockstep test: two `Session`s fed the same inputs stay hash-identical. | You can play and finish a match against 3 or more AI gods. |
 | **0.7** | Milestone 4, full world generation: continents, climate, biomes, rivers, chunked generation, the background simulation tier. | A 32-god-sized world generates identically on every OS and keeps up at speed 5 within the performance budget. |
@@ -102,10 +102,10 @@ system is built and balanced with AI gods using it from the start.
 
 | Micro | Scope | State |
 | --- | --- | --- |
-| **0.3.1** | Several islands: one possible island per 32-tile grid cell, jittered, some cells open sea, the map border always sea. Each tile's terrain is a pure function of seed, coordinates and map size. Islands labelled; the village starts on the largest. | In review |
-| **0.3.2** | Region (province) id map: a `RegionId` per land tile, regions of about 100 tiles that never span islands, a region table (island, size, centre, neighbours), and people per region for the overpopulated modifier. `headless --regions`. | In review |
-| **0.3.3** | Regions in Unity: ABI 4 exports region ids and the region table; the map draws region colours and borders (R cycles terrain, regions, islands); the HUD shows the region under the mouse. | In review |
-| **0.3.4** | Check in the Unity 6.7 editor: regions visible, and a replay saved in Unity matches in headless. CI's golden replay covers "same islands and regions on every OS". That meets the 0.3 "done when". | To do |
+| **0.3.1** | Several islands: one possible island per 32-tile grid cell, jittered, some cells open sea, the map border always sea. Each tile's terrain is a pure function of seed, coordinates and map size. Islands labelled; the village starts on the largest. | Done |
+| **0.3.2** | Region (province) id map: a `RegionId` per land tile, regions of about 100 tiles that never span islands, a region table (island, size, centre, neighbours), and people per region for the overpopulated modifier. `headless --regions`. | Done |
+| **0.3.3** | Regions in Unity: ABI 4 exports region ids and the region table; the map draws region colours and borders (R cycles terrain, regions, islands); the HUD shows the region under the mouse. | Done |
+| **0.3.4** | Check in the Unity 6.7 editor: regions visible, and a replay saved in Unity matches in headless. CI's golden replay covers "same islands and regions on every OS". That meets the 0.3 "done when". | Done (Dec 17 2026: regions shown in Unity, and a Unity replay matched in headless) |
 
 ### Design notes for 0.3 and 0.4
 
