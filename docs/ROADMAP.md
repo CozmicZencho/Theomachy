@@ -36,6 +36,30 @@ Missing, and much cheaper to add now than after four milestones of content:
 | Integer overflow behaves differently in debug and release | Debug builds abort on overflow and release builds wrap, so the same game could diverge between builds. |
 | No single "sim version" | Peers, saves and replays need one number that says "these rules are identical". |
 
+## Version plan: 0.1 to 1.0
+
+Each pre-1.0 version is one playable, tested step. A version is done when
+its "done when" holds and CI is green; then bump `version` in the root
+`Cargo.toml` and tag it. `SIM_VERSION` is separate and bumps whenever rules
+change, which can happen several times inside one version.
+
+| Version | Scope | Done when |
+| --- | --- | --- |
+| **0.1** (now) | Starter: one island, villagers gather and build, Bless and Spawn, pause/speed, versioned saves, Unity renders it. | Already in `main`. Last check: run it in the Unity 6.7 editor and confirm the plugin loads. |
+| **0.2** | Phase 0, multiplayer foundations: players and an empty pantheon slot per god, stamped commands, `Session` owning the clock, validation in the sim, replays, `SIM_VERSION`, one overflow behaviour. | A Unity game saves a replay, and headless reproduces its final hash on Windows, macOS and Linux in CI. |
+| **0.3** | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
+| **0.4** | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). | Two tribes on one map, each following a different god, with ownership shown in Unity. |
+| **0.5** | Milestone 3a, tribe AI: tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
+| **0.6** | Milestone 3b, AI rival gods: AI gods issue the same `Command`s a human does. First real versus game: you against AI gods. Also an in-process lockstep test: two `Session`s fed the same inputs stay hash-identical. | You can play and finish a match against 3 or more AI gods. |
+| **0.7** | Milestone 4, full world generation: continents, climate, biomes, rivers, chunked generation, the background simulation tier. | A 32-god-sized world generates identically on every OS and keeps up at speed 5 within the performance budget. |
+| **0.8** | Versus game loop: divine powers and their costs, win conditions, balance against AI gods on large maps. | A full match against many AI gods ends in a win or a loss, and the numbers are tuned with headless across many seeds. |
+| **0.9** | Release candidate: content freeze, save migrations, settings, tutorial, UI polish, real play sessions kept as replay regression tests. | Everything in the 1.0 release checklist below holds. |
+| **1.0** | Single-player release. | Shipped. |
+
+After 1.0: 1.x updates fix bugs and add content (each rules change bumps
+`SIM_VERSION`), while 2.0 work (Phase 2 below) starts on a branch. Public
+multiplayer betas can ship as 1.x versions before 2.0 if wanted.
+
 ## Phase 0: multiplayer foundations (do before Milestone 1)
 
 Small, mostly plumbing, and it touches every later milestone, so it goes first.
