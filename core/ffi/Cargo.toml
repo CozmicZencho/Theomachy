@@ -1,0 +1,15 @@
+[package]
+name = "theomachy-ffi"
+description = "C ABI over theomachy-sim, loaded by Unity as a native plugin."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "theomachy_ffi"
+# cdylib: the .dll/.dylib/.so Unity loads. rlib: lets the tests in this crate link it.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+theomachy-sim = { path = "../sim" }

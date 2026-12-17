@@ -1,0 +1,9 @@
+[package]
+name = "theomachy-sim"
+description = "Deterministic fixed-tick simulation core for Theomachy. No engine, no I/O, no floats."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]

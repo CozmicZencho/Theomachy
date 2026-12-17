@@ -1,0 +1,10 @@
+[package]
+name = "theomachy-headless"
+description = "Runs the simulation without Unity. The seed of the future multiplayer server."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+theomachy-sim = { path = "../sim" }

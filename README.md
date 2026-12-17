@@ -1,0 +1,147 @@
+# Theomachy
+
+A god simulation game. Villages grow on a procedurally generated island; you
+watch, pause, speed up time, and intervene with divine powers. The world runs
+in real time like a Paradox grand strategy game or The Sims, and is built to
+become multiplayer later.
+
+## How it fits together
+
+```
+┌──────────────────────────── Unity (C#) ─────────────────────────────┐
+│  rendering · camera · input · UI                                    │
+│        │  real time elapsed, player commands      ▲ state to draw   │
+│        ▼                                          │                 │
+│  TheomachyNative.cs  ──── P/Invoke (C ABI) ────►  theomachy_ffi     │
+└─────────────────────────────────────────────────────────┬───────────┘
+                                                          │
+                              ┌───────────────────────────▼──────────┐
+                              │ theomachy-sim (Rust)                 │
+                              │ deterministic, fixed-tick world:     │
+                              │ map · villagers · economy · clock    │
+                              └───────────────────────────▲──────────┘
+                                                          │ later
+                              ┌───────────────────────────┴──────────┐
+                              │ theomachy-headless → dedicated server│
+                              └──────────────────────────────────────┘
+```
+
+- **The Rust core owns the game.** All rules, all state, all randomness. Unity
+  never decides what happens; it shows the world and forwards input.
+- **Fixed ticks.** The world advances in discrete ticks (10 per second at
+  speed 1). Pause runs zero ticks; speeds 2 to 5 run 2×, 4×, 8× and 16× as
+  many. Frame rate never changes the outcome.
+- **Deterministic.** The same seed and the same commands give bit-identical
+  results on every machine: integer math only, one seeded RNG, no hash-map
+  iteration, input only through queued `Command`s. `state_hash()` fingerprints
+  the whole world so peers can detect a desync.
+- **Multiplayer later, without a rewrite.** The same `World` runs inside a
+  server (grown from `core/headless`). The server owns the clock and the
+  speed, collects every player's commands, and either broadcasts them to
+  clients that each run the sim (lockstep) or broadcasts the state.
+
+## Repository layout
+
+| Path | What it is |
+| --- | --- |
+| `core/sim` | The simulation library. No engine, no I/O, no floats. |
+| `core/ffi` | C ABI over the simulation, built as the native plugin Unity loads. |
+| `core/headless` | Runs the simulation in a terminal. Balancing tool today, server tomorrow. |
+| `unity/` | The Unity project. Scripts live in `unity/Assets/Theomachy/Scripts`. |
+| `scripts/build-native.*` | Builds the plugin and copies it into `unity/Assets/Plugins`. |
+
+## Prerequisites
+
+- [Rust](https://rustup.rs) (stable)
+- [Unity Hub](https://unity.com/download) with a **Unity 6** editor
+- [Git LFS](https://git-lfs.com), then run `git lfs install` once per machine
+
+## Build and run
+
+1. **Build the native plugin.**
+
+   macOS / Linux:
+   ```sh
+   scripts/build-native.sh
+   ```
+   Windows (PowerShell):
+   ```powershell
+   scripts\build-native.ps1
+   ```
+   This compiles `core/ffi` in release mode and copies the library into
+   `unity/Assets/Plugins/` (that folder is git-ignored; it is build output).
+
+2. **Open the Unity project.** In Unity Hub choose *Add → Add project from
+   disk* and select the `unity` folder. Pick a Unity 6 editor if asked. The
+   first open takes a while as Unity generates `Library/` and
+   `ProjectSettings/`. Commit the generated `ProjectSettings/` and the `.meta`
+   files afterwards.
+
+3. **Press Play** in any scene, even an empty one. `Bootstrap.cs` builds the
+   world, map, villagers, camera and HUD automatically.
+
+> **Rebuilding the plugin:** Unity keeps a native plugin loaded until the
+> editor quits. After running the build script again, restart Unity. On
+> Windows, close Unity first, because it locks the DLL.
+
+### Controls
+
+| Input | Action |
+| --- | --- |
+| Space | Pause / resume |
+| 1–5, or + / − | Game speed |
+| WASD / arrow keys | Pan |
+| Mouse wheel | Zoom |
+| Left click | Bless the land: grass nearby becomes berry bushes |
+| Right click | Create a villager |
+
+## The first prototype
+
+- A 64×64 island generated from the seed: water, grass, forest, hills and
+  berry bushes.
+- Villagers path-find to the nearest food, wood or stone, gather it and carry
+  it home to the stockpile.
+- They eat from the stockpile, starve without food, and grow old and die.
+- With spare food the village raises new villagers; with wood and stone it
+  builds houses that raise the population cap.
+- Felled forest and quarried hills turn to grass; berry bushes regrow.
+
+## Working on the Rust core
+
+```sh
+cargo test                       # unit + determinism tests
+cargo clippy --all-targets
+cargo fmt
+cargo run --release -p theomachy-headless -- --seed 7 --ticks 20000 --map
+```
+
+The headless runner prints population and stockpiles over time, the final
+state hash, and with `--map` an ASCII map (`~` water, `.` grass, `T` forest,
+`^` hills, `*` berries, `@` villagers, `H` home).
+
+Rules to keep the simulation deterministic:
+
+- No `f32`/`f64` in simulation state or logic. Use integers or fixed-point.
+- All randomness through the world's `Rng`. Never `rand::thread_rng`, time, or addresses.
+- No iteration over `HashMap`/`HashSet`. Use `Vec`, `BTreeMap`, or sort first.
+- Player actions enter only as `Command`s queued for the next tick.
+- If you change gameplay, the determinism tests still must pass; if you
+  change the RNG or hash, expect saves and replays to break.
+
+### Changing the C ABI
+
+`core/ffi/src/lib.rs` and
+`unity/Assets/Theomachy/Scripts/Native/TheomachyNative.cs` mirror each other
+exactly. Change both together and bump `THEO_ABI_VERSION` / `AbiVersion`; the
+C# side refuses to run against a mismatched plugin with a clear error.
+
+## Roadmap ideas
+
+- Save/load (serialize `World`; determinism makes replays nearly free)
+- More divine powers, faith and worship as a resource
+- Multiple villages, culture and technology
+- Dedicated server and lockstep multiplayer from `core/headless`
+
+## License
+
+MIT, see [LICENSE](LICENSE).
