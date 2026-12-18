@@ -317,19 +317,43 @@ fn print_row(world: &World) {
 /// One line per tribe: who it follows, what it is, what it has.
 fn print_tribes(world: &World) {
     let census = world.census();
-    let faith: Vec<String> = world.players.iter().map(|p| format!("god {}: {}", p.id.0, p.faith)).collect();
-    println!("faith  {}", faith.join("  "));
+    let believers = world.believers();
+    let faith: Vec<String> = world
+        .players
+        .iter()
+        .map(|p| format!("god {}: {} faith, {} believers", p.id.0, p.faith, believers[p.id.0 as usize]))
+        .collect();
+    println!("{}", faith.join("; "));
     println!(
-        "{:>5} {:>4} {:>7} {:>6} {:>7} {:>6} {:>6} {:>6} {:>5} {:>5}  omen",
-        "tribe", "god", "species", "people", "regions", "food", "wood", "stone", "bold", "devot"
+        "talks across gods {}, conversions {}, breakaways {}",
+        world.stats.foreign_talks, world.stats.conversions, world.stats.breakaways
+    );
+    println!(
+        "{:>5} {:>4} {:>7} {:>6} {:>7} {:>6} {:>6} {:>6} {:>5} {:>5} {:>5} {:>6}  omen",
+        "tribe",
+        "god",
+        "species",
+        "people",
+        "regions",
+        "food",
+        "wood",
+        "stone",
+        "bold",
+        "devot",
+        "faith",
+        "loyal%"
     );
     for t in &world.tribes {
         let omen = match t.omen {
             None => String::from("-"),
             Some(o) => format!("region {} {}", o.region.0, if o.heeded { "heeded" } else { "ignored" }),
         };
+        let people: Vec<_> = world.villagers.iter().filter(|v| v.tribe == t.id).collect();
+        let n = people.len().max(1) as u32;
+        let mean_faith = people.iter().map(|v| v.faith as u32).sum::<u32>() / n;
+        let loyal = people.iter().filter(|v| v.god == t.patron).count() as u32 * 100 / n;
         println!(
-            "{:>5} {:>4} {:>7} {:>6} {:>7} {:>6} {:>6} {:>6} {:>5} {:>5}  {omen}",
+            "{:>5} {:>4} {:>7} {:>6} {:>7} {:>6} {:>6} {:>6} {:>5} {:>5} {:>5} {:>6}  {omen}",
             t.id.0,
             t.patron.0,
             t.species.traits().name,
@@ -339,7 +363,9 @@ fn print_tribes(world: &World) {
             t.stockpile.wood,
             t.stockpile.stone,
             t.temperament.boldness,
-            t.temperament.devotion
+            t.temperament.devotion,
+            mean_faith,
+            loyal
         );
     }
 }

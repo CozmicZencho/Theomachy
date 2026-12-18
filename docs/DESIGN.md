@@ -92,6 +92,27 @@ It stays cheap and deterministic: integer scores, ties to a fixed order,
 each person thinking on their own beat (every 4 ticks, offset by id), each
 tribe on its own slot of its 100-tick round, and bounded searches.
 
+### Per-person faith and breakaways — built in 0.5.4
+
+Belief belongs to people, not tribes. Each person follows a god with a
+faith from 0 to 100. Left alone it settles where their piety puts it;
+prayer, their god's miracles and fellow believers lift it; hunger,
+crowding, a rival's miracle and strangers' talk wear it down. When people
+of different gods talk (visitors at a neighbour's hearth, gatherers
+meeting on unclaimed land, or a convert at home), each tries to sway the
+other: conviction, sociability and a silver tongue against loyalty, an
+iron will and the listener's openness. A doubter who is disloyal or
+curious enough converts.
+
+Gods are paid by belief itself (the sum of their believers' faith), so a
+god gains from converts in a rival's tribe even before they break away.
+When 60% of a settlement follows one rival god, it breaks away with its
+share of the stores: into that god's tribe of the same people next door,
+or as a new tribe. A tribe whose last settlement turns changes its god.
+One species can split between gods, and a god can win a people it never
+created. The player's lever is the same as always: miracles that shift the
+odds, never an order.
+
 ### Unity UI + Rust backend — in place
 Rust owns all state and rules (`core/sim`); Unity renders and forwards input
 through the C ABI (`core/ffi`). Keep it that way: when a feature needs new

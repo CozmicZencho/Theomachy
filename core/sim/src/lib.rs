@@ -16,6 +16,7 @@
 
 pub mod ai;
 pub mod clock;
+pub mod faith;
 pub mod input;
 pub mod map;
 pub mod personality;
@@ -50,7 +51,7 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 10;
+pub const SIM_VERSION: u32 = 11;
 
 use serde::{Deserialize, Serialize};
 
@@ -107,7 +108,6 @@ pub const START_FAITH: u32 = 100;
 pub const MAX_FAITH: u32 = 1_000;
 pub const FAITH_INTERVAL: u64 = 100;
 pub const FAITH_BASE: u32 = 1;
-pub const BELIEVERS_PER_FAITH: u32 = 5;
 pub const BLESS_FAITH_COST: u32 = 10;
 pub const SPAWN_FAITH_COST: u32 = 25;
 pub const OMEN_FAITH_COST: u32 = 15;
@@ -190,15 +190,20 @@ pub struct Villager {
     pub fatigue: u16,
     pub loneliness: u16,
     pub pray_urge: u16,
+    /// The god this person believes in: usually their tribe's patron, but
+    /// people can convert. See [`faith`].
+    pub god: PlayerId,
+    /// How strongly they believe, 0..=100.
+    pub faith: u8,
 }
 
 /// How a person came into the world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Origin {
+pub(crate) enum Origin {
     /// One of a tribe's first people.
     Founder,
     /// Made by a god's own hand.
-    Godmade,
+    Godmade(PlayerId),
     /// Born to these two people (indexes into `World::villagers`).
     Child(usize, usize),
 }
@@ -248,6 +253,12 @@ pub struct Stats {
     pub houses: u32,
     /// Deaths from sickness in overcrowded regions.
     pub crowding_deaths: u32,
+    /// People who turned to another god.
+    pub conversions: u32,
+    /// Settlements that broke away to follow another god.
+    pub breakaways: u32,
+    /// Times a believer talked to someone of another god about their own.
+    pub foreign_talks: u32,
 }
 
 /// Head counts taken from the villager list: people per tribe and residents
@@ -461,7 +472,7 @@ impl World {
         self.tribes_decide();
         if self.tick % FAITH_INTERVAL == 0 {
             let census = self.census();
-            self.gather_faith(&census);
+            self.tend_faith(&census);
         }
         self.tick += 1;
         rejections
@@ -486,7 +497,7 @@ impl World {
                     .filter(|&t| self.tribes[t.0 as usize].patron == input.player)
                     .ok_or(RejectReason::NotYourLand)?;
                 self.spend_faith(input.player, SPAWN_FAITH_COST)?;
-                self.spawn_villager(tribe, region, (x, y), Origin::Godmade);
+                self.spawn_villager(tribe, region, (x, y), Origin::Godmade(input.player));
             }
             Command::Bless { x, y } => {
                 if !self.map.in_bounds(x, y) {
@@ -506,14 +517,17 @@ impl World {
                 for (tx, ty) in grass {
                     self.map.set_terrain(tx, ty, Terrain::Berries);
                 }
-                // Whoever sees it may never forget it: the devout surely,
-                // the doubting by half.
-                for v in &mut self.villagers {
+                // Whoever sees it may never forget it (the devout surely,
+                // the doubting by half), and it moves their faith: up if it
+                // was their god, shaken if it was another's.
+                for i in 0..self.villagers.len() {
+                    let v = &mut self.villagers[i];
                     if (v.x - x).abs() <= MIRACLE_SIGHT && (v.y - y).abs() <= MIRACLE_SIGHT {
                         let odds = 50 + v.personality.get(Trait::Piety) / 2;
                         if self.rng.chance(odds, 100) {
                             v.personality.learn(Quirk::MiracleTouched);
                         }
+                        self.witnessed(i, input.player);
                     }
                 }
             }
@@ -528,8 +542,21 @@ impl World {
                 }
                 self.spend_faith(god, OMEN_FAITH_COST)?;
                 let until = self.tick + OMEN_TICKS;
+                // Each tribe heeds by its devotion and by how strongly its
+                // people believe in this god (unbelievers count as 0).
+                let mut faith_sum = vec![0u32; self.tribes.len()];
+                let mut people = vec![0u32; self.tribes.len()];
+                for v in &self.villagers {
+                    people[v.tribe.0 as usize] += 1;
+                    if v.god == god {
+                        faith_sum[v.tribe.0 as usize] += v.faith as u32;
+                    }
+                }
                 for tribe in self.tribes.iter_mut().filter(|t| t.patron == god && !t.settlements.is_empty()) {
-                    let heeded = self.rng.chance(tribe.temperament.devotion as u32, 100);
+                    let t = tribe.id.0 as usize;
+                    let belief = faith_sum[t] / people[t].max(1);
+                    let odds = (tribe.temperament.devotion as u32 + belief) / 2;
+                    let heeded = self.rng.chance(odds, 100);
                     tribe.omen = Some(Omen { region, from: god, until, heeded });
                 }
             }
@@ -544,38 +571,39 @@ impl World {
         Ok(())
     }
 
-    /// Believers pray: every god gains [`FAITH_BASE`] plus one faith per
-    /// [`BELIEVERS_PER_FAITH`] people in the tribes that follow it, up to
-    /// [`MAX_FAITH`].
-    fn gather_faith(&mut self, census: &Census) {
-        for god in &mut self.players {
-            let believers: u32 = self
-                .tribes
-                .iter()
-                .filter(|t| t.patron == god.id)
-                .map(|t| census.tribe_people[t.id.0 as usize])
-                .sum();
-            god.faith = (god.faith + FAITH_BASE + believers / BELIEVERS_PER_FAITH).min(MAX_FAITH);
-        }
-    }
-
-    fn spawn_villager(&mut self, tribe: TribeId, home: RegionId, (x, y): (i32, i32), origin: Origin) {
+    pub(crate) fn spawn_villager(
+        &mut self,
+        tribe: TribeId,
+        home: RegionId,
+        (x, y): (i32, i32),
+        origin: Origin,
+    ) {
         let id = self.next_villager_id;
         self.next_villager_id += 1;
         let species = self.tribes[tribe.0 as usize].species;
         let traits = species.traits();
         let mut lifespan = traits.min_lifespan + self.rng.below(traits.lifespan_spread);
-        let (personality, parents) = match origin {
-            Origin::Founder => (Personality::roll(species, &mut self.rng), [0, 0]),
-            Origin::Godmade => {
+        let patron = self.tribes[tribe.0 as usize].patron;
+        let (personality, parents, god, faith) = match origin {
+            Origin::Founder => {
+                let p = Personality::roll(species, &mut self.rng);
+                let faith = faith::starting_faith(p.get(Trait::Piety), self.rng.below(21));
+                (p, [0, 0], patron, faith)
+            }
+            Origin::Godmade(maker) => {
                 let mut p = Personality::roll(species, &mut self.rng);
                 p.learn(Quirk::Godmade);
-                (p, [0, 0])
+                (p, [0, 0], maker, 80)
             }
             Origin::Child(a, b) => {
                 let (pa, pb) = (&self.villagers[a], &self.villagers[b]);
                 let ids = [pa.id, pb.id];
-                (Personality::inherit(&pa.personality, &pb.personality, species, &mut self.rng), ids)
+                // Children are raised in the faith of the more devout parent.
+                let god = if pa.faith >= pb.faith { pa.god } else { pb.god };
+                let raised = (pa.faith as u32 + pb.faith as u32) / 4;
+                let p = Personality::inherit(&pa.personality, &pb.personality, species, &mut self.rng);
+                let faith = faith::starting_faith(p.get(Trait::Piety), raised / 2);
+                (p, ids, god, faith)
             }
         };
         if personality.has(Quirk::LongLived) {
@@ -603,6 +631,8 @@ impl World {
             fatigue: 0,
             loneliness: 0,
             pray_urge: 0,
+            god,
+            faith,
         });
         self.stats.births += 1;
     }
@@ -915,6 +945,8 @@ impl World {
             h.u32(v.fatigue as u32);
             h.u32(v.loneliness as u32);
             h.u32(v.pray_urge as u32);
+            h.u32(v.god.0 as u32);
+            h.u32(v.faith as u32);
         }
         h.u32(self.tribes.len() as u32);
         for tribe in &self.tribes {
@@ -948,6 +980,9 @@ impl World {
         h.u32(self.stats.deaths);
         h.u32(self.stats.houses);
         h.u32(self.stats.crowding_deaths);
+        h.u32(self.stats.conversions);
+        h.u32(self.stats.breakaways);
+        h.u32(self.stats.foreign_talks);
         h.0
     }
 }
@@ -1271,9 +1306,9 @@ mod tests {
         let (hx, hy) = w.tribes[0].capital().unwrap().hearth;
         assert_eq!(w.players[0].faith, START_FAITH);
         assert!(w.step(&[input(&w, P0, 0, Command::SpawnVillager { x: hx, y: hy })]).is_empty());
-        // Tick 0 also brought in the first prayers.
-        let after_spawn =
-            START_FAITH - SPAWN_FAITH_COST + FAITH_BASE + (STARTING_VILLAGERS + 1) / BELIEVERS_PER_FAITH;
+        // Tick 0 also paid the god by its believers' faith.
+        let belief: u32 = w.villagers.iter().filter(|v| v.god == P0).map(|v| v.faith as u32).sum();
+        let after_spawn = START_FAITH - SPAWN_FAITH_COST + FAITH_BASE + belief / faith::FAITH_PER_POINT;
         assert_eq!(w.players[0].faith, after_spawn);
 
         // Too little faith: refused, nothing spent, nothing changed.

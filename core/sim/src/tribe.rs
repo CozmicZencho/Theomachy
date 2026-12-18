@@ -216,6 +216,11 @@ impl World {
             }
         }
 
+        if self.tribes[ti].settlements.is_empty() {
+            return;
+        }
+        // Settlements that have turned to another god leave first.
+        self.breakaways(id);
         let census = self.census();
         if census.tribe_people[ti] == 0 {
             // Nobody left: the tribe's land goes wild.

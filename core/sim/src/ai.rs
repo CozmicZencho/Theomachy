@@ -146,7 +146,9 @@ pub fn utility(v: &Villager, o: &Outlook, choice: Choice) -> u32 {
         Choice::Rest => v.fatigue as i64 * (140 - t(Trait::Diligence) as i64) / 100 - 250,
         Choice::Pray => {
             // The devout pray more when times are hard; the doubting don't.
-            let mut s = v.pray_urge as i64 + (hardship * t(Trait::Piety) / 200) as i64 - 300;
+            // Strong believers pray more; those losing faith less.
+            let mut s =
+                v.pray_urge as i64 + (hardship * t(Trait::Piety) / 200) as i64 + v.faith as i64 * 2 - 400;
             if p.has(Quirk::Visionary) || p.has(Quirk::MiracleTouched) {
                 s += 80;
             }
@@ -302,9 +304,7 @@ impl World {
         }
         if v.activity == Activity::Praying {
             v.pray_urge = 0;
-            let god = self.tribes[v.tribe.0 as usize].patron;
-            let player = &mut self.players[god.0 as usize];
-            player.faith = (player.faith + PRAYER_FAITH).min(crate::MAX_FAITH);
+            self.prayed(v);
         }
         v.activity = Activity::Idle;
     }
@@ -326,18 +326,26 @@ impl World {
         }
     }
 
-    /// Every [`TALK_ROUND`] ticks, people talking in the same region pair
-    /// up (in a shuffled but deterministic order) and talk.
+    /// Every [`TALK_ROUND`] ticks, people who are free to talk and stand in
+    /// the same region pair up (in a shuffled but deterministic order) and
+    /// talk: those who came to talk, those resting at a hearth, and
+    /// gatherers out on unclaimed land, where people of different tribes
+    /// cross paths.
     pub(crate) fn conversations(&mut self) {
         let tick = self.tick;
+        let owners = &self.region_owner;
         let mut talkers: Vec<(RegionId, u64, usize)> = self
             .villagers
             .iter()
             .enumerate()
-            .filter(|(_, v)| v.activity == Activity::Talking)
             .filter_map(|(i, v)| {
                 let region = self.map.region_at(v.x, v.y)?;
-                Some((region, mix(tick ^ (v.id as u64) << 20), i))
+                let free = match v.activity {
+                    Activity::Talking | Activity::Resting => true,
+                    Activity::Gathering => owners[region.0 as usize].is_none(),
+                    _ => false,
+                };
+                free.then(|| (region, mix(tick ^ (v.id as u64) << 20), i))
             })
             .collect();
         talkers.sort_unstable();
@@ -349,9 +357,11 @@ impl World {
         }
     }
 
-    /// Two people talk. Both feel less alone, and if they follow different
-    /// gods, each god learns of the other through them.
+    /// Two people talk. Both feel less alone, they talk about their gods
+    /// (see [`faith`](crate::faith)), and if they belong to tribes of
+    /// different gods, each god learns of the other through them.
     fn converse(&mut self, a: usize, b: usize) {
+        self.share_beliefs(a, b);
         for i in [a, b] {
             let v = &mut self.villagers[i];
             v.loneliness = v.loneliness.saturating_sub(TALK_RELIEF);
@@ -394,6 +404,8 @@ mod tests {
             fatigue: 0,
             loneliness: 0,
             pray_urge: 0,
+            god: crate::PlayerId(0),
+            faith: 50,
         }
     }
 
