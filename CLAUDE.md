@@ -78,28 +78,57 @@ must be checked in the editor.
   `unity/ProjectSettings/ProjectVersion.txt`).
 - See `unity/CLAUDE.md` for Unity-specific notes.
 
-## Roadmap
+## Design rules
+
+These come from the person who owns the game and hold for every feature.
+Reasoning in `docs/DESIGN.md`.
+
+- **NPC autonomy.** People and tribes decide for themselves from their own
+  state, and the whole world lives on away from the player. A god is never a
+  character and only influences (powers, omens, dreams, later visions). No
+  `Command` ever orders a tribe or a person.
+- **Species are biology only** (`docs/SPECIES.md`). No species is inherently
+  aggressive, devout, loyal, smart or advanced. Culture, personality
+  leanings, faith and technology belong to tribes and people. Species and
+  gods are independent. Suitability to land is a penalty spectrum, never a
+  ban.
+- **Gods never trade.** Gods can talk and make agreements with no direct
+  effect on the world. Pantheons benefit only through believers who worship
+  several of their gods together.
+- **No hard population cap.** Crowding per region is penalised instead.
+- **AI gods are players.** They use the same `Command` path as a human, so
+  every system must work with them in play.
+- **Original content.** Our own names and mechanics, nothing lifted from the
+  novel or other games.
+
+## Roadmap and versions
 
 1.0 is single-player, 2.0 adds multiplayer on the same sim. Versions are
-major.minor.micro (for example 0.2.1), and each minor version ships as
-several micro versions.
-`docs/ROADMAP.md` has the full plan, including Phase 0 (players, stamped
-commands, replays, cross-platform hash checks) that comes before Milestone 1.
+major.minor.micro (0.5.4): a minor version is one playable, tested step
+with a "done when", split into micro versions that each merge with CI green.
+Minors count past 9 (0.10 follows 0.9). The last micro of each minor is a
+check in the Unity editor by the owner. `docs/ROADMAP.md` has the full
+plan, each minor's micro table, future ideas and pillars.
 
-Milestones, in order:
+| Version | Scope |
+| --- | --- |
+| 0.1 to 0.5 | Done: starter, multiplayer foundations, islands and regions, tribes, tribe and person AI (personalities, faith, raids, dream omens) |
+| **0.6** | **Next:** species biology v1 and six new species (`docs/SPECIES.md`), creature domains and the first-believer opening |
+| 0.7 | AI rival gods, gods-met panel, simple diplomacy |
+| 0.8 | World generation: continents, climate, ecosystems, disasters, the Old World |
+| 0.9 | Visual pass: terrain height, walking sprites, start of 2.5D |
+| 0.10 to 0.13 | City building, science and eras, communities and nations, war |
+| 0.14 to 0.16 | Versus loop, scale, release candidate, then 1.0 |
 
-1. Islands: several islands plus a per-tile region (province) id map.
-2. Tribes: villages become tribes that own regions.
-3. AI NPCs: tribe-level decisions, kept inside the deterministic sim.
-4. Full world generation: continents, climate, chunked generation, and a
-   background simulation tier.
-5. City building: villages grow into towns and cities.
-6. Scientific advancement: knowledge and eras per people.
-7. Communities and nations: tribes join into larger polities.
-8. War between tribes, communities and nations.
+## Current state (update when a minor version finishes)
 
-Minor versions count past 9 (0.10, 0.11, ...); AI rival gods come early
-(0.6) so every later system is built with them in play.
+- 0.5 is done (Dec 2026): `SIM_VERSION` 14, save format 14, ABI 6. Each
+  god has one tribe; two species exist (Human, Sauran).
+- Work happens on a branch with a pull request; the owner reviews, checks
+  Unity changes in the editor and merges. C# is not compiled in CI, so
+  keep Unity changes small and say what to check.
+- Before starting a minor version, split it into micro versions in
+  `docs/ROADMAP.md` and get them agreed.
 
 `docs/DESIGN.md` has the reasoning behind each design idea and the crate
 choices: `rand_chacha`, `serde`, and `postcard` rather than bincode, which is

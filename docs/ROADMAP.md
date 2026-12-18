@@ -70,21 +70,23 @@ Each pre-1.0 minor version is one playable, tested step:
 | **0.2** | Phase 0, multiplayer foundations: players and an empty pantheon slot per god, stamped commands, `Session` owning the clock, validation in the sim, replays, `SIM_VERSION`, one overflow behaviour. | Done: a Unity replay reproduced its final hash in headless, and CI plays the golden replay on Windows, macOS and Linux. |
 | **0.3** (done) | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
 | **0.4** (done) | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). Tribes decide on their own when and where to settle new regions; gods only influence them (omens). The overpopulated modifier arrives here, per region. A second species. | Two tribes on one map, each following a different god, with ownership shown in Unity. |
-| **0.5** (done) | Milestone 3a, tribe AI (after the CI performance benchmark, below): tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. Fights are simple raids; real war comes in 0.11. Villager personalities and per-person faith spread by word of mouth, then dream omens (see Future ideas), with conversion to rival gods and settlements breaking away (see Future ideas). | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
-| **0.6** | Milestone 3b, AI rival gods: AI gods issue the same `Command`s a human does. First real versus game: you against AI gods. Gods-met panel and simple god diplomacy (talk, agree on enemies or non-interference). The opening: each god chooses a creature domain and wins its first believer through cheap creature miracles (see Future ideas). Also an in-process lockstep test: two `Session`s fed the same inputs stay hash-identical. | You can play and finish a match against 3 or more AI gods. |
-| **0.7** | Milestone 4, full world generation: continents (each a mainland plus its nearby islands, sharing a climate and geography), climate, biomes, rivers, chunked generation, the background simulation tier. | A 32-god-sized world generates identically on every OS and keeps up at speed 5 within the performance budget. |
-| **0.8** | Milestone 5, city building: villages grow into towns and cities, with buildings, districts, roads and specialised jobs, placed by the tribes themselves; gods steer them through visions (see Future ideas). | A tribe left alone for 50,000 ticks grows a town with several kinds of buildings, shown in Unity. |
-| **0.9** | Milestone 6, scientific advancement: each people gains knowledge over time and moves through eras; discoveries unlock buildings, tools and units, and gods can inspire or suppress them. | Two tribes on one map reach different eras through play, and the difference shows in what they build. |
-| **0.10** | Milestone 7, communities and nations: tribes join into communities (chiefdoms, city leagues) and then nations, with a capital, borders made of regions, and relations between peoples (peace, tribute, alliance, rivalry). | Nations form and split on their own in headless over several seeds, with their borders shown in Unity. |
-| **0.11** | Milestone 8, war: armies raised from population, supply, battles and sieges decided in the sim, and regions changing hands, between tribes, communities and nations. Tech from 0.9 matters. | A war between two nations plays out to a peace with regions conquered, reproducibly from a replay. |
-| **0.12** | Versus game loop: divine powers and their costs, faith, win conditions, balance against AI gods on large maps. | A full match against many AI gods ends in a win or a loss, and the numbers are tuned with headless across many seeds. |
-| **0.13** | Scale and balance: late-game performance on the largest 32-god world, long-game balance across all systems. | A late-game 32-god world keeps up at speed 5 on the minimum-spec machine. |
-| **0.14** | Release candidate: content freeze, save migrations, settings, tutorial, UI polish, real play sessions kept as replay regression tests. | Everything in the 1.0 release checklist below holds. |
+| **0.5** (done) | Milestone 3a, tribe AI (after the CI performance benchmark, below): tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. Fights are simple raids; real war comes in 0.13. Villager personalities and per-person faith spread by word of mouth, then dream omens (see Future ideas), with conversion to rival gods and settlements breaking away (see Future ideas). | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
+| **0.6** | Species and domains: species biology v1, then the six new species as table rows with placeholder tints (plan in `docs/SPECIES.md`, 0.6.1 and 0.6.2). The opening: each god chooses a creature domain and wins its first believer through cheap creature miracles (see Future ideas). | Eight species play side by side in headless with no one dominating (the Pareto test), each visible in Unity, and a god can start with only a domain and win a first believer. |
+| **0.7** | Milestone 3b, AI rival gods: AI gods issue the same `Command`s a human does, choose domains, and send omens and dreams. First real versus game: you against AI gods. Gods-met panel and simple god diplomacy (talk, agree on enemies or non-interference). Also an in-process lockstep test: two `Session`s fed the same inputs stay hash-identical. | You can play and finish a match against 3 or more AI gods. |
+| **0.8** | Milestone 4, full world generation: continents (each a mainland plus its nearby islands, sharing a climate and geography), climate, biomes, rivers, ecosystems, natural disasters, species homelands, chunked generation, the background simulation tier. All player gods start on one shared continent; the **Old World** (see Future ideas) lies beyond it. | A 32-god-sized world generates identically on every OS and keeps up at speed 5 within the performance budget. |
+| **0.9** | Visual pass, the start of 2.5D: terrain height from world generation's elevation, people and creatures drawn as walking sprites (placeholders per species) instead of dots, smooth movement between tiles. Unity only, plus an elevation export in the ABI; the sim never knows the camera. | A seed's world shows hills and valleys, and its people and creatures visibly walk about, with no change to any state hash. |
+| **0.10** | Milestone 5, city building: villages grow into towns and cities, with buildings, districts, roads and specialised jobs, placed by the tribes themselves; gods steer them through visions (see Future ideas). | A tribe left alone for 50,000 ticks grows a town with several kinds of buildings, shown in Unity. |
+| **0.11** | Milestone 6, scientific advancement: each people gains knowledge over time and moves through eras; discoveries unlock buildings, tools and units, and gods can inspire or suppress them. | Two tribes on one map reach different eras through play, and the difference shows in what they build. |
+| **0.12** | Milestone 7, communities and nations: tribes join into communities (chiefdoms, city leagues) and then nations, with a capital, borders made of regions, and relations between peoples (peace, tribute, alliance, rivalry). | Nations form and split on their own in headless over several seeds, with their borders shown in Unity. |
+| **0.13** | Milestone 8, war: armies raised from population, supply, battles and sieges decided in the sim, and regions changing hands, between tribes, communities and nations. Tech from 0.11 matters. | A war between two nations plays out to a peace with regions conquered, reproducibly from a replay. |
+| **0.14** | Versus game loop: divine powers and their costs, faith, win conditions, balance against AI gods on large maps. | A full match against many AI gods ends in a win or a loss, and the numbers are tuned with headless across many seeds. |
+| **0.15** | Scale and balance: late-game performance on the largest 32-god world, long-game balance across all systems. | A late-game 32-god world keeps up at speed 5 on the minimum-spec machine. |
+| **0.16** | Release candidate: content freeze, save migrations, settings, tutorial, UI polish, real play sessions kept as replay regression tests. | Everything in the 1.0 release checklist below holds. |
 | **1.0** | Single-player release. | Shipped. |
 
 More milestones can go in between (for example trade, religion and
 culture, or more species with their own art): add a row where it fits and
-renumber the ones after it. AI rival gods stay early (0.6), so every later
+renumber the ones after it. AI rival gods stay early (0.7), so every later
 system is built and balanced with AI gods using it from the start.
 
 ### 0.2 in micro versions
@@ -171,15 +173,15 @@ scheduled:
 
 - **Claiming regions by war or negotiation.** Regions (0.3) are the unit of
   territory, as provinces are in grand strategy games: tribes, communities
-  and nations gain them by conquest (war, 0.11) or by treaty, purchase or
-  tribute (relations, 0.10). The sim decides every transfer; ownership is
+  and nations gain them by conquest (war, 0.13) or by treaty, purchase or
+  tribute (relations, 0.12). The sim decides every transfer; ownership is
   per region and records its owner.
 - **From pixel tiles to a province map.** The tile texture is a placeholder.
   The target look is a political map with smooth province borders and
   colours, drawn in Unity from the sim's region map, which becomes the flat
   2D view of the paper-to-3D zoom (`docs/DESIGN.md`): zoomed out, a 2D
   political map; zoomed in, 3D terrain. Best done once world generation
-  (0.7) settles the map shape, or whenever real art arrives. The sim never
+  (0.8) settles the map shape, or whenever real art arrives. The sim never
   knows the zoom level.
 - **Visions that shape cities.** Cities are built by the NPCs, not placed by
   the player. A god sends a vision or omen ("a city of gold", a great
@@ -189,7 +191,7 @@ scheduled:
   resembles the vision without matching it exactly. The vision is an input
   and the interpretation runs in the sim on the world `Rng`, so it stays
   deterministic and replayable. Simple visions (build here, build this kind
-  of building) can arrive with city building (0.8); rich architectural
+  of building) can arrive with city building (0.10); rich architectural
   visions are a long-term goal.
 - **Continents above islands.** The world is made of continents, and a
   continent can hold several islands (a mainland and its nearby isles).
@@ -197,7 +199,7 @@ scheduled:
   life: one may be cold and forested, another dry and hilly, so its islands
   resemble each other more than they resemble another continent's. In the
   sim this is a `ContinentId` per island with a climate and terrain profile
-  that generation reads. Planned for world generation (0.7), when climate
+  that generation reads. Planned for world generation (0.8), when climate
   and biomes exist; 0.3's islands and regions stay as the layers beneath.
 - **Personalities, faith and conversion (Cozmic, Dec 17; built in
   0.5.2 to 0.5.4).** Every villager has a personality as integer traits (loyalty,
@@ -213,7 +215,7 @@ scheduled:
   gods only shift the odds (the autonomy pillar), and tribes may later
   carry no god at all.
 - **God diplomacy and the gods-met panel (Cozmic, Dec 17; with AI rival
-  gods in 0.6, pantheons later).** Rival gods can talk and exchange ideas,
+  gods in 0.7, pantheons later).** Rival gods can talk and exchange ideas,
   but never trade anything directly. They can "ally" by agreeing on common
   enemies or agreeing not to interfere with each other's people, and those
   agreements have no direct effect on the world; tribes still choose for
@@ -225,8 +227,8 @@ scheduled:
   What each god knows *about* the others (their tribes, powers used,
   reputation) is per-god game state too, added with the panel.
 - **The opening: a domain of creatures, then a first believer (Cozmic,
-  Dec 17; planned for 0.5 and 0.6).** A new god does not start with a
-  people. It starts with a **domain** it chooses: a kind of small creature,
+  Dec 17; faith built in 0.5, domains planned for 0.6).** A new god does
+  not start with a people. It starts with a **domain** it chooses: a kind of small creature,
   such as insects, worms, fish, birds or a non-humanoid beast. Through its
   creatures it works **minor miracles** that cost very little faith: a
   swarm or a single bright creature that leads someone to water, safe food
@@ -243,8 +245,8 @@ scheduled:
   people, never ordered (the autonomy pillar). This is our own mechanic; it
   is not taken from any book's plot or characters. Order: per-person faith
   and word-of-mouth spread with 0.5; domains, creature miracles and the
-  start-without-a-people opening with the AI gods in 0.6 (AI gods choose
-  domains too). Until then each god starts with a founded tribe.
+  start-without-a-people opening in 0.6, before the AI gods of 0.7 (which
+  choose domains too). Until then each god starts with a founded tribe.
 - **Dream omens (Cozmic, Dec 18; built in 0.5.6, the picker UI in
   0.5.7).** The richer form of today's Omen. A god sends a dream to one
   sleeping person, built from three choices: a **symbol** (a creature from
@@ -278,9 +280,61 @@ scheduled:
   nothing done there changes the world directly, in keeping with the rule
   that gods can't trade or act on each other's people. Avatars are
   cosmetic, chosen per player and kept out of the sim's rules.
+- **The Old World (Cozmic, Dec 18; with world generation in 0.8).** All
+  player gods, human and AI, start together on one shared "new" continent
+  that holds a mix of species. Beyond it lie other continents settled long
+  before the match began: AI-only **Old World gods** whose peoples start
+  with a head start (more people, several settlements, a later era once
+  0.11 exists) and with species found nowhere on the new continent. No
+  player god starts there. Old World gods are ordinary AI players (a
+  `PlayerId`, the same `Command`s), so nothing about them breaks the
+  32-god model; generation gives them their head start from the seed, so
+  it stays deterministic. Their lands become what exploration, contact and
+  later conversion and war reach for. Open: whether they count toward the
+  32 seats, and how fast the new gods can reach them (travel and vehicles,
+  below).
 - **Hero Card (after 1.0).** Clicking a notable NPC opens a card with their
   name, traits, history and deeds. Needs named characters with their own
   state in the sim first; Unity only displays it.
+
+### Future pillars (Cozmic, Dec 18)
+
+Five larger pillars the game grows into. Parts already have a version above;
+the rest get rows when their turn comes.
+
+- **Divine progression.** Gods gain experience from what they do (miracles
+  that land, believers won, dreams that come true) and spend it on levels,
+  new powers, more domains and skill trees. Progress is per-god game state,
+  earned through `Command`s and their outcomes, so AI gods level the same
+  way. Natural home: the versus game loop (0.14), with small steps earlier
+  (a second domain, cheaper miracles).
+- **Religion and mythology.** Prophets (people who record and spread a
+  god's dreams and visions), scriptures (a tribe's remembered set of true
+  dreams and miracles, growing out of today's `Tribe::image`), rituals and
+  worship (festivals, shrines, sacrifice), and heresies (a settlement's
+  belief drifting from its tribe's, which can lead to a breakaway). All of
+  it decided by people in the sim. Starts with the prophet and visions in
+  city building (0.10); heresy and scripture likely get their own minor
+  after communities and nations.
+- **Civilization development.** From stone-age tribes to governments,
+  cities, technology, economics, exploration, travel, vehicles and science.
+  City building (0.10), scientific advancement (0.11) and communities and
+  nations (0.12) carry most of it; economics (trade between peoples, never
+  between gods), exploration and vehicles (boats first, since the world is
+  continents and islands) are likely their own rows once eras exist.
+- **Divine competition.** Rival gods (AI in 0.7), war between their peoples
+  (0.13) and victory conditions (0.14, still an open question below).
+  **Pantheons**: gods allied in the heavenly realm. Unlike a plain
+  agreement between gods, which has no direct effect, a pantheon does
+  benefit its members, but only through people: believers who follow
+  polytheism worship several gods of one pantheon together, and each of
+  those gods gains faith from them. The benefit flows through belief, never
+  through gods acting on each other's people. Planned after 2.0 launch (see
+  Pantheons below); single-player could get AI pantheons earlier.
+- **World generation.** Continents, climates, ecosystems and natural
+  disasters (floods, droughts, eruptions, plagues) in 0.8. Disasters are
+  rolled on the world `Rng` from game state, never scheduled by the camera,
+  and are moments when gods can help or be blamed.
 
 ### Species (humanoid races)
 
@@ -301,7 +355,7 @@ take far longer than rules, species are **sim data first, art later**:
 
 Suggested order: the second species arrives with tribes (0.4), so different
 tribes can be different species; species traits that matter for AI and war
-arrive with 0.5, 0.11 and 0.12; real models come whenever art is ready, at any point.
+arrive with 0.5, 0.13 and 0.14; real models come whenever art is ready, at any point.
 
 The full species design (eight foundational species, a trait matrix, what
 fits now and what waits for climate, balance, and a version plan) is in
@@ -353,8 +407,8 @@ three desktop OSes.
 
 ## Phase 1: content milestones toward 1.0
 
-The order: **islands + region map → tribes → AI NPCs and AI rival gods →
-full world generation → city building → scientific advancement →
+The order: **islands + region map → tribes → AI NPCs → species and
+domains → AI rival gods → full world generation → visual pass → city building → scientific advancement →
 communities and nations → war.** Each milestone keeps these multiplayer
 rules:
 
@@ -435,7 +489,8 @@ player, adding them later means:
 
 - `Command`s to propose, accept and leave a pantheon, decided in the sim;
 - rules that read the pantheon (shared victory, no friendly fire, shared
-  vision, shared or combined divine powers);
+  vision, shared or combined divine powers, and faith from polytheist
+  believers who worship several of its gods together);
 - a `SIM_VERSION` bump, like any rules change.
 
 ### Hidden information
@@ -466,6 +521,13 @@ keeps possible.
   behind with placeholders.
 - **No hard population cap**; an "overpopulated" modifier penalises
   crowding instead (see the design notes for 0.3 and 0.4; built in 0.4.3).
+- **0.6 to 0.9 split** (Cozmic, Dec 18 2026): 0.6 species and creature
+  domains, 0.7 AI rival gods, 0.8 world generation with the Old World,
+  0.9 the visual pass (2.5D start). Later milestones moved up: city
+  building 0.10 to war 0.13, release candidate 0.16.
+- **Species are biology only** (Cozmic, Dec 18 2026): no species is
+  inherently aggressive, devout, smart or advanced; culture, faith and
+  technology emerge per tribe (`docs/SPECIES.md`).
 - **NPC autonomy** (Cozmic, Dec 17 2026): like Kenshi's world, NPCs and
   tribes act on their own and things happen away from the player, but the
   player is a god rather than a character, and only influences.

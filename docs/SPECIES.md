@@ -77,8 +77,8 @@ Two smaller findings:
   have no children for now (no hybrids), so the parent picker should only pair
   people of the same species.
 - Start tribes get species by `i % SPECIES.len()`. With eight species that
-  hands out species with no regard to land. Until 0.7, keep it for tests but
-  let `GameSetup` choose per seat; from 0.7, species homelands come from
+  hands out species with no regard to land. Until 0.8, keep it for tests but
+  let `GameSetup` choose per seat; from 0.8, species homelands come from
   world generation (see the plan).
 
 ## Attribute map: now, soon, later
@@ -94,23 +94,23 @@ integer percent of the human value (100) or an integer amount.
 | Metabolism | Now | Hunger gain per tick, percent | Hunger becomes fixed-point (x100) in a `u32` so 85% and 135% are exact |
 | Starvation endurance | Now | `STARVE_AT_HUNGER` per species | How long a person survives without food |
 | Endurance | Now (PR 15) | Fatigue gain, percent | Lower is better |
-| Size and strength | Now (partly) | Carry load, percent; people per house (`HOUSE_CAPACITY`) | Combat strength waits for raids (0.5.5) and war (0.11) |
+| Size and strength | Now (partly) | Carry load, percent; people per house (`HOUSE_CAPACITY`) | Combat strength waits for raids (0.5.5) and war (0.13) |
 | Movement speed | Now | Per-step progress accumulator: progress += speed each tick, step at 300 | Replaces the flat `MOVE_TICKS`; `step_progress_permille` reads the accumulator |
 | Disease resistance | Now | Crowding sickness odds, percent | Later also plague and climate sickness |
 | Density tolerance | Done | `crowd_tolerance` | |
-| Sensory range | Now (PR 15) | `EXPLORE_RADIUS` per species, and how far a person notices food | Scouting, ambush and night in 0.11 |
+| Sensory range | Now (PR 15) | `EXPLORE_RADIUS` per species, and how far a person notices food | Scouting, ambush and night in 0.13 |
 | Gathering efficiency | Now | Gather time per resource (food, wood, stone), percent | |
 | Terrain affinity | Now, coarse | Weight per current `Terrain` kind when a tribe picks land to settle | A stand-in until climate; no penalties yet |
-| Temperature tolerance | 0.7 | Climate per region | Comfort band plus tolerance width |
-| Precipitation | 0.7 | Climate per region | |
-| Elevation | 0.7 | Elevation exported from world gen | Avarin and Durnari like it high |
-| Biome | 0.7 | Biome per region | |
-| Freshwater | 0.7 | Rivers, lakes, coast | Mirethi depend on it |
-| Diet and food sources | 0.7 to 0.8 | Food kinds (plants, game, fish, later crops) | Today there is one food (berries), so diet has nothing to choose between |
-| Swimming, climbing, gliding | 0.7 | Terrain movement costs | Mirethi and Saurans fast in water; Avarin cross rough ground |
-| Mitigation (clothing, shelter, fire, irrigation) | 0.8 to 0.9 | Buildings and technology widen tolerance bands | |
-| Combat (strength, reach, speed) | 0.5.5 (raids), 0.11 (war) | Raid and battle outcomes | |
-| Regional adaptation | After 0.7, likely 0.13 or 1.x | Climate plus generations | See its own section |
+| Temperature tolerance | 0.8 | Climate per region | Comfort band plus tolerance width |
+| Precipitation | 0.8 | Climate per region | |
+| Elevation | 0.8 | Elevation exported from world gen | Avarin and Durnari like it high |
+| Biome | 0.8 | Biome per region | |
+| Freshwater | 0.8 | Rivers, lakes, coast | Mirethi depend on it |
+| Diet and food sources | 0.8 to 0.10 | Food kinds (plants, game, fish, later crops) | Today there is one food (berries), so diet has nothing to choose between |
+| Swimming, climbing, gliding | 0.8 | Terrain movement costs | Mirethi and Saurans fast in water; Avarin cross rough ground |
+| Mitigation (clothing, shelter, fire, irrigation) | 0.10 to 0.11 | Buildings and technology widen tolerance bands | |
+| Combat (strength, reach, speed) | 0.5.5 (raids), 0.13 (war) | Raid and battle outcomes | |
+| Regional adaptation | After 0.8, likely 0.15 or 1.x | Climate plus generations | See its own section |
 
 ## Species roster and trait matrix
 
@@ -130,7 +130,7 @@ Fatigue, where lower is better. Ticks are at speed 1 (10 ticks/s).
 | Mirethi | 5,000 + 2,500 | 750 | 12 | 130 | 100 | 90 | 110 | 90 | 4 | 85 | 85 | 20 | 8 | 130 / 85 / 70 |
 | Avarin | 5,500 + 2,500 | 850 | 16 | 90 | 120 | 85 | 100 | 70 | 4 | 140 | 100 | 16 | 12 | 105 / 80 / 80 |
 
-### Later columns (need climate, biomes and food kinds, 0.7+)
+### Later columns (need climate, biomes and food kinds, 0.8+)
 
 | Species | Comfort temperature | Tolerance width | Wetness | Elevation | Freshwater need | Diet (plants / game / fish) | Movement extras |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -146,11 +146,11 @@ Fatigue, where lower is better. Ticks are at speed 1 (10 ticks/s).
 ### Each species in one line
 
 - **Human**: the generalist. No big strength, no big weakness, and the widest
-  comfort band, so from 0.7 on they suffer least away from home. Before 0.7
+  comfort band, so from 0.8 on they suffer least away from home. Before 0.8
   that advantage is invisible, so expect Humans to look bland until climate
   exists.
 - **Sauran**: cold-blooded. Eat little and survive hunger long, live long, but
-  breed slowly, need room, and (0.7) do badly in the cold.
+  breed slowly, need room, and (0.8) do badly in the cold.
 - **Vargari**: short lives, fast maturity, many births, keen senses and quick
   feet, at the cost of large appetites and low hunger endurance. Hunters;
   poor in heat.
@@ -162,11 +162,11 @@ Fatigue, where lower is better. Ticks are at speed 1 (10 ticks/s).
 - **Durnari**: tough and dense-living: best stone gatherers, tire least, fit
   five to a house and tolerate crowding, but walk slowest and breed slowly.
 - **Mirethi**: fast breeders and the best fishers and foragers near water,
-  but frail, poor at stone, and (0.7) tied to freshwater.
+  but frail, poor at stone, and (0.8) tied to freshwater.
 - **Avarin**: fastest movers with the widest sight, but light: carry little,
   build slowly, and eat a lot to fuel flight.
 
-## Environmental suitability (0.7 on)
+## Environmental suitability (0.8 on)
 
 Suitability is a **spectrum, never a wall**. No region is forbidden to any
 species.
@@ -182,9 +182,9 @@ species.
   columns, so there is one code path for biology.
 - **Mitigation** widens tolerance bands rather than adding special cases:
   clothing and fire widen the cold side, shelter and stone houses widen both
-  sides (0.8), irrigation and wells shorten freshwater distance (0.9).
+  sides (0.10), irrigation and wells shorten freshwater distance (0.11).
   Technology never changes a species' table row.
-- Species homelands: from 0.7, world generation seeds each species' first
+- Species homelands: from 0.8, world generation seeds each species' first
   tribes in regions that suit it, so a species starts where it belongs and
   spreads out by its own choices.
 
@@ -211,8 +211,8 @@ Populations slowly adapt to where they live, without ever changing their
 - Further divergence into a new species is out of scope until an
   evolutionary system gives a reason for it.
 
-Needs: climate (0.7) and enough generations in a game to matter, so this fits
-the long-game balance work in 0.13, or a 1.x update.
+Needs: climate (0.8) and enough generations in a game to matter, so this fits
+the long-game balance work in 0.15, or a 1.x update.
 
 ## Balance
 
@@ -238,7 +238,7 @@ the strongest choice.
    alone, then each pair, over many seeds for 20,000 ticks, and prints
    population, births, deaths by cause, food per person and land held. Target
    at first: on today's map, every species ends within about 15% of Human's
-   population; from 0.7, each species wins on its home land and loses off it.
+   population; from 0.8, each species wins on its home land and loses off it.
    This is a tool, not a CI gate: CI keeps gating only on determinism and the
    performance budget.
 5. **Table fingerprint test.** A test hashes the `SPECIES` table and compares
@@ -294,7 +294,7 @@ about 0.39 ms/tick mean against a 6 ms budget (PR 15 figures).
   around 2,600 regions on the largest map and eight species, that is about
   21 KB, and no per-tick work.
 - **Adaptation**: about 3 bytes per person, and updated only at birth.
-- **Background tier (0.7)**: aggregate regions use the same `Biology` numbers
+- **Background tier (0.8)**: aggregate regions use the same `Biology` numbers
   in their per-region formulas, so species cost nothing extra there.
 - **Watch item**: per-tile species checks inside path search (swimming,
   climbing) would be the one real cost. Keep them as per-species movement
@@ -312,17 +312,17 @@ change. Nothing below starts until this design is reviewed.
 | --- | --- |
 | **0.5.2 (PR 15, before merge)** | Move personality leanings from species to tribe culture. Done in PR 15. |
 | **0.5.4** | Children take their parents' species; parents must share a species. |
-| **0.6.1** (proposed, before AI gods) | Species biology v1 on the two existing species: grouped table, adult age, fertility, fixed-point metabolism, starve-at, fatigue, carry and per-house, move accumulator, sickness resistance, sight, gather rates. Pareto and fingerprint tests. `headless --species-trial`. |
+| **0.6.1** | Species biology v1 on the two existing species: grouped table, adult age, fertility, fixed-point metabolism, starve-at, fatigue, carry and per-house, move accumulator, sickness resistance, sight, gather rates. Pareto and fingerprint tests. `headless --species-trial`. |
 | **0.6.2** | The six new species as table rows (ids 2 to 7) with placeholder tints in Unity, coarse terrain affinity for picking land, `GameSetup` choice of species per seat, `theo_species_info` in the ABI. Balance pass in headless. |
-| **0.7** | Climate, biomes, elevation and freshwater feed suitability; homelands from world gen; food kinds and diets; swimming, climbing and gliding movement costs. |
-| **0.8** | Shelter and building mitigation; housing types per body size. |
-| **0.9** | Technology mitigation: clothing, fire, irrigation, wells widen tolerance bands. |
-| **0.5.5 and 0.11** | Body size, strength, speed, endurance and senses feed raids, then war. |
-| **0.12 to 0.13** | Balance across all species with AI gods on the largest world; regional adaptation if there is room, otherwise 1.x. |
+| **0.8** | Climate, biomes, elevation and freshwater feed suitability; homelands from world gen; food kinds and diets; swimming, climbing and gliding movement costs. |
+| **0.10** | Shelter and building mitigation; housing types per body size. |
+| **0.11** | Technology mitigation: clothing, fire, irrigation, wells widen tolerance bands. |
+| **0.5.5 and 0.13** | Body size, strength, speed, endurance and senses feed raids, then war. |
+| **0.14 to 0.15** | Balance across all species with AI gods on the largest world; regional adaptation if there is room, otherwise 1.x. |
 
-Putting v1 at the start of 0.6 means AI rival gods are built and balanced
-with species diversity already in play. It could also be the last micro of
-0.5 if 0.6 should stay focused on AI gods.
+Decided (Dec 18): 0.6 is species and creature domains, and AI rival gods
+move to 0.7, so they are built and balanced with all eight species already
+in play.
 
 ## Open questions
 

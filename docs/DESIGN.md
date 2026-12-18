@@ -32,7 +32,7 @@ What that means for every system:
   you look elsewhere, and the player learns about it afterwards.
 - **Tribes don't need a god to act.** A tribe follows a god (its patron),
   but a god with no commands (an AI seat that does nothing yet, or an idle
-  human) still has a living tribe. AI gods (0.6) add influence; they are not
+  human) still has a living tribe. AI gods (0.7) add influence; they are not
   what makes tribes move.
 - **Imperfect, readable choices.** Decisions use the world `Rng` for
   variety, but they come from state the UI can show (crowding, food,
@@ -129,7 +129,7 @@ defenders of one settlement, strength from their traits and numbers, luck
 from the world `Rng`, deaths on both sides and food carried off. Raids
 leave marks (veterans grow bolder and angrier; the raided grow loyal and
 bitter) and make a tribe bank more food. So clashes come from who the
-people are, not from a script. Full war is 0.11.
+people are, not from a script. Full war is 0.13.
 
 ### Unity UI + Rust backend — in place
 Rust owns all state and rules (`core/sim`); Unity renders and forwards input
@@ -141,7 +141,7 @@ in C#.
 `World::new(seed: u64, width, height)`. Map generation is a pure function of
 the seed and tile coordinates, so a seed always gives the same world.
 
-### Province / region id map — next, and worth doing early
+### Province / region id map — built in 0.3
 A `u16` region id per tile, generated from the seed (for example, seed points
 spread over each landmass and grown outward by BFS). It becomes the unit for
 ownership, tribes, borders, background simulation and the map UI.
@@ -222,8 +222,11 @@ in Unity, both are presentation only and never feed the sim.
 
 ## Milestones, in order
 
-1. **Islands on the map.** One island exists today. Next: several islands and
-   the region id map, which the rest builds on.
+Version numbers for each milestone, and the species, AI-god and visual-pass
+versions between them, are in `docs/ROADMAP.md`.
+
+1. **Islands on the map.** Several islands and the region id map, which the
+   rest builds on (done in 0.3).
 2. **Tribes / tribal setup.** Villages become tribes that own regions, with
    their own stockpiles and identity, and decide for themselves when and
    where to expand (see the design pillar above).
