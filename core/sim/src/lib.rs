@@ -1036,7 +1036,7 @@ impl World {
                     h.u64(d.tick);
                 }
             }
-            h.u64(tribe.last_festival.map_or(u64::MAX, |t| t));
+            h.u64(tribe.last_festival.unwrap_or(u64::MAX));
             match tribe.last_raid {
                 None => h.u32(0),
                 Some(r) => {
