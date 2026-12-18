@@ -70,7 +70,7 @@ Each pre-1.0 minor version is one playable, tested step:
 | **0.2** | Phase 0, multiplayer foundations: players and an empty pantheon slot per god, stamped commands, `Session` owning the clock, validation in the sim, replays, `SIM_VERSION`, one overflow behaviour. | Done: a Unity replay reproduced its final hash in headless, and CI plays the golden replay on Windows, macOS and Linux. |
 | **0.3** (done) | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
 | **0.4** (in progress) | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). Tribes decide on their own when and where to settle new regions; gods only influence them (omens). The overpopulated modifier arrives here, per region. A second species. | Two tribes on one map, each following a different god, with ownership shown in Unity. |
-| **0.5** | Milestone 3a, tribe AI (after the CI performance benchmark, below): tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. Fights are simple raids; real war comes in 0.11. Villager personalities and per-person faith spread by word of mouth, with conversion to rival gods and settlements breaking away (see Future ideas). | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
+| **0.5** | Milestone 3a, tribe AI (after the CI performance benchmark, below): tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. Fights are simple raids; real war comes in 0.11. Villager personalities and per-person faith spread by word of mouth, then dream omens (see Future ideas), with conversion to rival gods and settlements breaking away (see Future ideas). | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
 | **0.6** | Milestone 3b, AI rival gods: AI gods issue the same `Command`s a human does. First real versus game: you against AI gods. Gods-met panel and simple god diplomacy (talk, agree on enemies or non-interference). The opening: each god chooses a creature domain and wins its first believer through cheap creature miracles (see Future ideas). Also an in-process lockstep test: two `Session`s fed the same inputs stay hash-identical. | You can play and finish a match against 3 or more AI gods. |
 | **0.7** | Milestone 4, full world generation: continents (each a mainland plus its nearby islands, sharing a climate and geography), climate, biomes, rivers, chunked generation, the background simulation tier. | A 32-god-sized world generates identically on every OS and keeps up at speed 5 within the performance budget. |
 | **0.8** | Milestone 5, city building: villages grow into towns and cities, with buildings, districts, roads and specialised jobs, placed by the tribes themselves; gods steer them through visions (see Future ideas). | A tribe left alone for 50,000 ticks grows a town with several kinds of buildings, shown in Unity. |
@@ -230,6 +230,23 @@ scheduled:
   and word-of-mouth spread with 0.5; domains, creature miracles and the
   start-without-a-people opening with the AI gods in 0.6 (AI gods choose
   domains too). Until then each god starts with a founded tribe.
+- **Dream omens (Cozmic, Dec 18; planned for late 0.5, after per-person
+  faith).** The richer form of today's Omen. A god sends a dream to one
+  sleeping person, built from three choices: a **symbol** (a creature from
+  the god's domain, such as a wolf), a **real target** on the map that the
+  god can see and the person can't (a herd of injured mammoths below a
+  cliff, safe food, water, a threat) and a **meaning** (hunt there, gather
+  there, flee, settle). The person wakes, tells others, and some of them
+  go to check. If the dream proves true, the god gains faith, the believers
+  credit it, and the symbol becomes that tribe's image of the god, so each
+  tribe grows its own mythology (one sees a wolf, another a heron). A false
+  or unchecked dream costs trust instead. It is recorded as a structured
+  `Command` (symbol id, target, meaning), so replays and multiplayer stay
+  exact, and the sim decides who believes, who checks and what they find.
+  The UI is a simple picker. An optional extra for later: the player writes
+  the dream in their own words and a language model turns it into the same
+  structured command when it is sent, with the words kept only as flavour
+  text. The sim never reads free text.
 - **Hero Card (after 1.0).** Clicking a notable NPC opens a card with their
   name, traits, history and deeds. Needs named characters with their own
   state in the sim first; Unity only displays it.
