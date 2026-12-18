@@ -58,8 +58,10 @@
   with the region table. `OwnershipVersion` bumps when any owner changes so
   `MapRenderer` redraws. The default map view is Tribes (R cycles tribes,
   regions, islands, terrain). Tribe colours live in `View/TribeColours.cs`
-  and are presentation only. Villagers are drawn in their tribe's colour;
-  species 1 (Sauran) is a diamond until it has art. O sends an omen over
+  and are presentation only. Villagers are drawn in their species'
+  placeholder tint with a rim in their tribe's colour (0.6.2, ABI 7);
+  species names and tints come from `theo_species_info` via `SpeciesTable`,
+  never hard-coded. O sends an omen over
   the region under the mouse; whether a tribe heeds it is decided in the sim.
 - People (0.5.7, ABI 6): Shift+click picks the nearest person
   (`theo_sim_person_near`) and opens their card in its own window

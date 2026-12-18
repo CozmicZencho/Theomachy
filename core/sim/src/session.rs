@@ -175,6 +175,8 @@ mod tests {
     #[test]
     fn submitted_input_applies_on_the_next_tick() {
         let mut s = Session::single_player(3, 32, 32);
+        // No food, so no births muddy the count.
+        s.world.tribes[0].stockpile.food = 0;
         let mut control = s.clone();
         let (hx, hy) = s.world().tribes[0].capital().unwrap().hearth;
         let input = s.submit(PlayerId(0), Command::SpawnVillager { x: hx, y: hy });

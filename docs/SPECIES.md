@@ -1,19 +1,19 @@
 # Species: biology design and plan
 
-Status: agreed design (Dec 2026). 0.6.1 builds the "now" columns for Human
-and Sauran (see the plan below); the "Today" section describes the state
-before it. Numbers are starting points to tune in headless, not final
-balance.
+Status: agreed design (Dec 2026), built in 0.6.1 (biology on the old two
+species) and 0.6.2 (the seven starting species below). Numbers are starting
+points to tune in headless, not final balance.
 
-Theomachy will have about eight foundational humanoid species, with regional
-variants and environmental adaptation later. This document covers what
-exists, what each species is, which traits fit the sim now and which wait for
-later milestones, how to keep them balanced, how the work spreads over the
-roadmap, and what it costs at the 32-god scale.
+**Roster change (Cozmic, Dec 18):** no Humans; the game is purely fantasy.
+The seven starting species are Gorathi (orcs), Sauran, Grivven (goblins),
+Varkathi (hobgoblins), Ursari (bearfolk), Aelvari (elves) and Mirethi
+(amphibious, frog-like). Grivven and Varkathi branch from the same family
+tree: Grivven are short, green, short-lived and breed in numbers; Varkathi
+are taller, orange and sturdier. Vargari, Durnari and Avarin from the first
+draft are not in the roster; their rows below are kept only as ideas.
 
-Names are provisional except Human and Sauran. All species are our own
-designs: none is taken from *Nebula's Civilization* or from any other book or
-game.
+All species are our own designs: none is taken from *Nebula's Civilization*
+or from any other book or game.
 
 ## The rule: biology, not culture
 
@@ -115,20 +115,31 @@ integer percent of the human value (100) or an integer amount.
 
 ## Species roster and trait matrix
 
-Human = 100 for every percent column. Higher is better except Metabolism and
+100 is a middling reference body for every percent column (no species is the reference). Higher is better except Metabolism and
 Fatigue, where lower is better. Ticks are at speed 1 (10 ticks/s).
 
-### Now columns (built on today's systems)
+### Now columns (built, 0.6.2)
+
+| Id | Species | Lifespan min + spread | Adult at | Birth food | Fertility % | Metabolism % | Starve at % | Fatigue % | Carry % | Per house | Move % | Sickness resist % | Crowd tolerance | Sight (tiles) | Gather food / wood / stone % | Land: open / forest / hills / berries % | Tint |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | Gorathi | 5,000 + 2,500 | 750 | 18 | 110 | 125 | 100 | 95 | 150 | 3 | 100 | 120 | 22 | 7 | 95 / 115 / 120 | 120 / 90 / 120 / 90 | dark olive |
+| 1 | Sauran | 7,500 + 4,000 | 1,100 | 20 | 90 | 75 | 140 | 105 | 110 | 4 | 90 | 110 | 15 | 8 | 110 / 90 / 100 | 100 / 100 / 80 / 120 | teal |
+| 2 | Grivven | 3,500 + 1,500 | 450 | 8 | 140 | 80 | 75 | 110 | 70 | 6 | 105 | 80 | 30 | 9 | 100 / 85 / 90 | 100 / 120 / 100 / 100 | bright green |
+| 3 | Varkathi | 5,500 + 2,500 | 800 | 16 | 100 | 110 | 100 | 90 | 120 | 4 | 100 | 105 | 20 | 8 | 100 / 105 / 110 | 110 / 100 / 110 / 90 | orange |
+| 4 | Ursari | 7,000 + 3,000 | 1,200 | 22 | 80 | 130 | 150 | 90 | 140 | 3 | 95 | 115 | 14 | 8 | 125 / 110 / 90 | 80 / 130 / 100 / 120 | brown |
+| 5 | Aelvari | 14,000 + 6,000 | 2,400 | 30 | 60 | 85 | 110 | 100 | 85 | 4 | 110 | 90 | 12 | 10 | 120 / 110 / 75 | 90 / 140 / 70 / 110 | pale silver |
+| 6 | Mirethi | 5,000 + 2,500 | 750 | 12 | 125 | 100 | 90 | 110 | 90 | 4 | 85 | 85 | 20 | 8 | 130 / 85 / 70 | 110 / 90 / 60 / 130 | aqua |
+
+Fertility above 100 is the chance of twins. Land affinity weighs each kind
+of tile when a tribe picks a region to settle (a coarse stand-in until
+climate, 0.8).
+
+Not in the roster (first-draft ideas only):
 
 | Species | Lifespan min + spread | Adult at | Birth food | Fertility % | Metabolism % | Starve at % | Fatigue % | Carry % | Per house | Move % | Sickness resist % | Crowd tolerance | Sight (tiles) | Gather food / wood / stone % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Human | 6,000 + 3,000 | 900 | 15 | 100 | 100 | 100 | 100 | 100 | 4 | 100 | 100 | 20 | 8 | 100 / 100 / 100 |
-| Sauran | 7,500 + 4,000 | 1,100 | 20 | 90 | 75 | 140 | 105 | 110 | 4 | 90 | 110 | 15 | 8 | 110 / 90 / 100 |
 | Vargari | 4,500 + 2,000 | 650 | 12 | 120 | 125 | 85 | 80 | 100 | 4 | 120 | 100 | 18 | 11 | 120 / 90 / 85 |
-| Gorathi | 5,000 + 2,500 | 750 | 18 | 110 | 135 | 100 | 95 | 150 | 3 | 100 | 120 | 22 | 7 | 95 / 115 / 120 |
-| Aelvari | 14,000 + 6,000 | 2,400 | 30 | 60 | 85 | 110 | 100 | 85 | 4 | 110 | 90 | 12 | 10 | 120 / 110 / 75 |
 | Durnari | 9,000 + 3,000 | 1,400 | 18 | 80 | 95 | 120 | 75 | 130 | 5 | 80 | 120 | 28 | 7 | 85 / 90 / 140 |
-| Mirethi | 5,000 + 2,500 | 750 | 12 | 130 | 100 | 90 | 110 | 90 | 4 | 85 | 85 | 20 | 8 | 130 / 85 / 70 |
 | Avarin | 5,500 + 2,500 | 850 | 16 | 90 | 120 | 85 | 100 | 70 | 4 | 140 | 100 | 16 | 12 | 105 / 80 / 80 |
 
 ### Later columns (need climate, biomes and food kinds, 0.8+)
@@ -146,26 +157,23 @@ Fatigue, where lower is better. Ticks are at speed 1 (10 ticks/s).
 
 ### Each species in one line
 
-- **Human**: the generalist. No big strength, no big weakness, and the widest
-  comfort band, so from 0.8 on they suffer least away from home. Before 0.8
-  that advantage is invisible, so expect Humans to look bland until climate
-  exists.
+- **Gorathi**: big and strong: carry and quarry well, resist sickness, but
+  eat a lot and fit three to a house. Like open land and hills.
 - **Sauran**: cold-blooded. Eat little and survive hunger long, live long, but
   breed slowly, need room, and (0.8) do badly in the cold.
-- **Vargari**: short lives, fast maturity, many births, keen senses and quick
-  feet, at the cost of large appetites and low hunger endurance. Hunters;
-  poor in heat.
-- **Gorathi**: big and strong: carry and build fast, resist sickness, but eat
-  the most and fit fewer to a house.
+- **Grivven**: small and short-lived: grow up fastest, breed often and
+  cheaply (twins are common), pack six to a house and tolerate crowding, but
+  starve quickly, carry little and fall sick easily.
+- **Varkathi**: the Grivven's taller kin: sturdy all-rounders that tire
+  little and carry well, with average breeding. The closest to a
+  generalist.
+- **Ursari**: bearfolk: huge appetites but the longest hunger endurance,
+  strong foragers and carriers, slow to breed and needing room. Like forest
+  and berries.
 - **Aelvari**: very long lives and skilled foragers, but very slow to mature
-  and breed, and need the most room. A small population that recovers
-  slowly from losses.
-- **Durnari**: tough and dense-living: best stone gatherers, tire least, fit
-  five to a house and tolerate crowding, but walk slowest and breed slowly.
-- **Mirethi**: fast breeders and the best fishers and foragers near water,
-  but frail, poor at stone, and (0.8) tied to freshwater.
-- **Avarin**: fastest movers with the widest sight, but light: carry little,
-  build slowly, and eat a lot to fuel flight.
+  and breed, and need the most room. Like forest.
+- **Mirethi**: fast breeders (often twins) and the best foragers, but frail,
+  slow on land and poor at stone; (0.8) tied to freshwater.
 
 ## Environmental suitability (0.8 on)
 
@@ -238,7 +246,7 @@ the strongest choice.
 4. **Headless trials.** `theomachy-headless --species-trial` runs each species
    alone, then each pair, over many seeds for 20,000 ticks, and prints
    population, births, deaths by cause, food per person and land held. Target
-   at first: on today's map, every species ends within about 15% of Human's
+   at first: on today's map, every species ends within about 15% of the average species'
    population; from 0.8, each species wins on its home land and loses off it.
    This is a tool, not a CI gate: CI keeps gating only on determinism and the
    performance budget.
@@ -250,8 +258,9 @@ the strongest choice.
 ## Technical design
 
 - **Data stays a const table** in `core/sim/src/species.rs`, indexed by an
-  append-only `SpeciesId(u8)`. Reserved ids, in roster order: 0 Human,
-  1 Sauran, 2 Vargari, 3 Gorathi, 4 Aelvari, 5 Durnari, 6 Mirethi, 7 Avarin.
+  append-only `SpeciesId(u8)` (append-only from 1.0; renumbered once in
+  0.6.2): 0 Gorathi, 1 Sauran, 2 Grivven, 3 Varkathi, 4 Ursari, 5 Aelvari,
+  6 Mirethi.
   A const table is compiled in, so every peer has the same rules whenever
   `SIM_VERSION` matches. If modding is wanted later, the table can move to a
   data file embedded with `include_str!`; its hash then joins `SIM_VERSION`
@@ -326,8 +335,8 @@ Notes on 0.6.1 as built:
 - Adult age only gates who can be a parent. Founders and god-made people
   start at age 0, so "children don't work or found settlements" waits until
   people can start at an adult age.
-- Fertility above 100 counts as 100 until 0.6.2 decides what it means
-  (Vargari and Mirethi have 120 and 130).
+- Fertility above 100 counted as 100 until 0.6.2 made the rest the chance
+  of twins.
 - Fatigue has no stored remainder: the gain is spread exactly over each
   person's 100-tick beat (`per_beat`). Walking tires at half the work rate.
 - Gathering speed uses the resource of the tile actually worked.
@@ -337,6 +346,19 @@ Notes on 0.6.1 as built:
 - Trial (8 seeds, 64x64, 20,000 ticks): alone, Saurans end at 105% of
   Human's population; side by side, 93%. Bench unchanged (0.70 ms/tick mean
   against 0.68 on main, same machine).
+
+Notes on 0.6.2 as built:
+
+- Humans are gone and the roster is the seven above (ids renumbered; save
+  format 16, replay format 2, ABI 7).
+- `PlayerSetup::species` chooses a seat's species; `None` takes them in
+  turn. There is no species picker in Unity's new-game screen yet.
+- `theo_species_count` and `theo_species_info` (name, tint, a few display
+  numbers). Unity draws each person in their species' tint with a rim in
+  their tribe's colour, and reads names from the plugin.
+- Trial (8 seeds, 64x64, 20,000 ticks): alone, every species ends between
+  86% (Ursari) and 111% (Sauran, Mirethi) of the mean; side by side, every
+  pair between 82% and 117%. Bench 0.78 ms/tick mean.
 
 Decided (Dec 18): 0.6 is species and creature domains, and AI rival gods
 move to 0.7, so they are built and balanced with all eight species already

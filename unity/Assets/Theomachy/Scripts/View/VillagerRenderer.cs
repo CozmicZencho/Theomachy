@@ -1,7 +1,7 @@
-// Draws each villager as a small square in its tribe's colour, gliding
-// between tiles, and each settlement's hearth as a larger square. Saurans are
-// drawn as diamonds until they have art. A villager carrying a load is tinted
-// toward what it carries. Deliberately simple: swap in sprites or animated
+// Draws each villager as a small square in its species' placeholder tint,
+// gliding between tiles, with a thin rim in its tribe's colour (a slightly
+// larger square behind it), and each settlement's hearth as a larger square.
+// A villager carrying a load is tinted toward what it carries. Deliberately simple: swap in sprites or animated
 // models later without touching the simulation.
 
 using System.Collections.Generic;
@@ -20,6 +20,7 @@ namespace Theomachy.View
         TheoVillager[] _buffer;
         readonly List<Transform> _pool = new List<Transform>();
         readonly List<Renderer> _renderers = new List<Renderer>();
+        readonly List<Renderer> _rims = new List<Renderer>();
         MaterialPropertyBlock _props;
         Material _material;
         readonly List<Transform> _hearths = new List<Transform>();
@@ -58,6 +59,12 @@ namespace Theomachy.View
                 var q = MakeQuad("Villager", EmptyHanded, size);
                 _pool.Add(q);
                 _renderers.Add(q.GetComponent<Renderer>());
+                // The tribe rim: a larger quad behind, as a child so it follows.
+                var rim = MakeQuad("Rim", Color.white, 1f);
+                rim.SetParent(q, false);
+                rim.localScale = Vector3.one * 1.35f;
+                rim.localPosition = new Vector3(0f, 0f, 0.1f);
+                _rims.Add(rim.GetComponent<Renderer>());
             }
 
             // Ticks between steps, from the core (MOVE_TICKS). Spreading the
@@ -76,14 +83,15 @@ namespace Theomachy.View
                 float y = Mathf.Lerp(v.Y, v.NextY, t) + 0.5f;
                 _pool[i].localPosition = new Vector3(x, y, 0f);
 
-                // Species model placeholder: Saurans (1) are diamonds.
-                _pool[i].localRotation = v.Species == 1 ? Quaternion.Euler(0f, 0f, 45f) : Quaternion.identity;
-                Color tribe = TribeColours.For(v.Tribe);
+                // Species placeholder: the body in the species' tint, the rim in the tribe's colour.
+                Color body = SpeciesColour(v.Species);
                 Color tint = v.Carrying == Carrying.Nothing
-                    ? Color.Lerp(tribe, Color.white, 0.15f)
-                    : Color.Lerp(tribe, CarryColors[(int)v.Carrying & 3], 0.5f);
+                    ? body
+                    : Color.Lerp(body, CarryColors[(int)v.Carrying & 3], 0.5f);
                 SetTint(_props, tint);
                 _renderers[i].SetPropertyBlock(_props);
+                SetTint(_props, TribeColours.For(v.Tribe));
+                _rims[i].SetPropertyBlock(_props);
             }
         }
 
@@ -108,6 +116,12 @@ namespace Theomachy.View
                 SetTint(_props, Color.Lerp(TribeColours.For(s.Tribe), Color.black, 0.25f));
                 _hearthRenderers[i].SetPropertyBlock(_props);
             }
+        }
+
+        static Color SpeciesColour(byte species)
+        {
+            uint rgb = SpeciesTable.Tint(species);
+            return new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
         }
 
         // Built-In and sprite shaders tint with _Color; URP Unlit uses _BaseColor.

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub const REPLAY_MAGIC: [u8; 4] = *b"THRP";
 /// Bump when [`Replay`] changes shape.
-pub const REPLAY_FORMAT_VERSION: u16 = 1;
+pub const REPLAY_FORMAT_VERSION: u16 = 2;
 /// A state hash is recorded every this many ticks.
 pub const CHECKPOINT_INTERVAL: u64 = 100;
 const HEADER_LEN: usize = 10;

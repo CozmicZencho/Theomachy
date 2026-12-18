@@ -392,7 +392,7 @@ mod tests {
     fn person(traits: [u8; 8]) -> Villager {
         Villager {
             id: 1,
-            species: SpeciesId::HUMAN,
+            species: SpeciesId::VARKATHI,
             tribe: TribeId(0),
             home: RegionId(0),
             x: 0,

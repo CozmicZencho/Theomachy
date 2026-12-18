@@ -53,14 +53,15 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 15;
+pub const SIM_VERSION: u32 = 16;
 
 use serde::{Deserialize, Serialize};
 
 /// Ticks between steps from one tile to the next at speed 100.
 pub const MOVE_TICKS: u8 = 3;
 /// Walking progress one step takes: a person gains their species' speed
-/// (100 for a Human) each tick, so a Human steps every [`MOVE_TICKS`].
+/// (100 for the reference body) each tick, so speed 100 steps every
+/// [`MOVE_TICKS`].
 pub const STEP_COST: u16 = MOVE_TICKS as u16 * 100;
 /// Ticks spent working a tile before carrying a load home.
 pub const GATHER_TICKS: u16 = 12;
@@ -332,17 +333,8 @@ impl World {
     }
 
     pub fn from_setup(setup: &GameSetup) -> Self {
-        let all: Vec<SpeciesId> = (0..SPECIES.len() as u8).map(SpeciesId).collect();
-        Self::from_setup_with_species(setup, &all)
-    }
-
-    /// Like [`World::from_setup`], but starting tribe `i` is of species
-    /// `species[i % species.len()]` (all species in turn if empty). For
-    /// headless species trials; a per-seat choice in `GameSetup` comes in
-    /// 0.6.2.
-    pub fn from_setup_with_species(setup: &GameSetup, species: &[SpeciesId]) -> Self {
-        let species = if species.is_empty() { &[SpeciesId::HUMAN][..] } else { species };
         let seed = setup.seed;
+        let seats = setup.seats();
         let map = Map::generate(seed, setup.width, setup.height);
         let players: Vec<Player> = (0u8..)
             .zip(setup.seats())
@@ -368,8 +360,8 @@ impl World {
             rng: Rng::new(seed),
             next_villager_id: 1,
         };
-        // One tribe per god, as long as the map has room. Species take turns,
-        // so neighbouring seats differ.
+        // One tribe per god, as long as the map has room, of the seat's
+        // species, or the species in turn so neighbouring seats differ.
         for (i, region) in starts.into_iter().enumerate() {
             let id = TribeId(i as u32);
             let temperament = Temperament {
@@ -381,7 +373,10 @@ impl World {
             world.tribes.push(Tribe {
                 id,
                 patron: PlayerId(i as u8),
-                species: species[i % species.len()],
+                species: seats[i]
+                    .species
+                    .filter(|s| (s.0 as usize) < SPECIES.len())
+                    .unwrap_or(SpeciesId((i % SPECIES.len()) as u8)),
                 settlements: vec![Settlement { region, hearth, founded: 0 }],
                 stockpile: Stockpile { food: 30, wood: 0, stone: 0 },
                 housing: START_HOUSING,
@@ -872,6 +867,17 @@ impl World {
                 let Some((a, b)) = self.choose_parents(TribeId(t as u32), home.region) else { continue };
                 self.tribes[t].stockpile.food -= cost;
                 self.spawn_villager(TribeId(t as u32), home.region, home.hearth, Origin::Child(a, b));
+                // Fertility above 100: the rest is the chance of twins, if
+                // there is still food and room for a second child.
+                let tribe = &self.tribes[t];
+                if life.fertility > 100
+                    && population + 1 < tribe.housing
+                    && tribe.stockpile.food >= cost + reserve
+                    && self.rng.chance(life.fertility - 100, 100)
+                {
+                    self.tribes[t].stockpile.food -= cost;
+                    self.spawn_villager(TribeId(t as u32), home.region, home.hearth, Origin::Child(a, b));
+                }
             }
         }
     }
@@ -1110,7 +1116,8 @@ impl World {
     }
 }
 
-/// How long a person works a tile for `r`: [`GATHER_TICKS`] for a Human of
+/// How long a person works a tile for `r`: [`GATHER_TICKS`] at gathering
+/// speed 100 and
 /// middling diligence (50), from half that for the most diligent to half
 /// again for the laziest, a third less for the tireless, and divided by
 /// their species' gathering speed for that resource.
@@ -1301,13 +1308,29 @@ mod tests {
     }
 
     #[test]
+    fn a_seat_can_choose_its_species() {
+        let mut setup = GameSetup::with_ai_gods(21, 96, 96, 2);
+        setup.players[0].species = Some(SpeciesId::MIRETHI);
+        setup.players[2].species = Some(SpeciesId(200)); // unknown: in turn
+        let w = World::from_setup(&setup);
+        assert_eq!(w.tribes[0].species, SpeciesId::MIRETHI);
+        assert_eq!(w.tribes[1].species, SpeciesId(1));
+        assert_eq!(w.tribes[2].species, SpeciesId(2));
+        assert!(w
+            .villagers
+            .iter()
+            .filter(|v| v.tribe == TribeId(0))
+            .all(|v| v.species == SpeciesId::MIRETHI));
+    }
+
+    #[test]
     fn each_god_starts_with_its_own_tribe() {
         let w = World::from_setup(&GameSetup::with_ai_gods(21, 96, 96, 3));
         assert_eq!(w.tribes.len(), 4);
         for (i, t) in w.tribes.iter().enumerate() {
             assert_eq!(t.id, TribeId(i as u32));
             assert_eq!(t.patron, PlayerId(i as u8));
-            assert_eq!(t.species, SpeciesId((i % 2) as u8));
+            assert_eq!(t.species, SpeciesId(i as u8));
             let capital = t.capital().unwrap();
             assert_eq!(w.region_owner[capital.region.0 as usize], Some(t.id));
             assert_eq!(w.map.region_at(capital.hearth.0, capital.hearth.1), Some(capital.region));
@@ -1450,10 +1473,10 @@ mod tests {
 
     #[test]
     fn crowding_levels_follow_species_tolerance() {
-        assert_eq!(crowding_level(crowding_percent(19, 100, SpeciesId::HUMAN)), 0);
-        assert_eq!(crowding_level(crowding_percent(20, 100, SpeciesId::HUMAN)), 1);
-        assert_eq!(crowding_level(crowding_percent(30, 100, SpeciesId::HUMAN)), 2);
-        assert_eq!(crowding_level(crowding_percent(1_000, 100, SpeciesId::HUMAN)), 3);
+        assert_eq!(crowding_level(crowding_percent(19, 100, SpeciesId::VARKATHI)), 0);
+        assert_eq!(crowding_level(crowding_percent(20, 100, SpeciesId::VARKATHI)), 1);
+        assert_eq!(crowding_level(crowding_percent(30, 100, SpeciesId::VARKATHI)), 2);
+        assert_eq!(crowding_level(crowding_percent(1_000, 100, SpeciesId::VARKATHI)), 3);
         // Saurans want more room: the same 20 people crowd them more.
         assert_eq!(crowding_level(crowding_percent(20, 100, SpeciesId::SAURAN)), 1);
         assert_eq!(crowding_level(crowding_percent(23, 100, SpeciesId::SAURAN)), 2);
@@ -1585,22 +1608,25 @@ mod tests {
         assert!(talks[1] > talks[0] * 3 + 10, "talks {talks:?}");
     }
 
-    const H: SpeciesId = SpeciesId::HUMAN;
+    // Gathering speed 100 for food, like the reference body.
+    const H: SpeciesId = SpeciesId::VARKATHI;
     const F: Resource = Resource::Food;
 
     #[test]
     fn species_gather_at_their_own_speed() {
         let p = Personality { traits: [50; 8], ..Default::default() };
-        // Saurans forage faster than Humans and fell trees slower.
-        assert!(gather_ticks(&p, SpeciesId::SAURAN, Resource::Food) < gather_ticks(&p, H, Resource::Food));
-        assert!(gather_ticks(&p, SpeciesId::SAURAN, Resource::Wood) > gather_ticks(&p, H, Resource::Wood));
+        // Saurans forage faster than Gorathi and fell trees slower.
+        let g = SpeciesId::GORATHI;
+        assert!(gather_ticks(&p, SpeciesId::SAURAN, Resource::Food) < gather_ticks(&p, g, Resource::Food));
+        assert!(gather_ticks(&p, SpeciesId::SAURAN, Resource::Wood) > gather_ticks(&p, g, Resource::Wood));
     }
 
     #[test]
-    fn saurans_outlast_humans_without_food() {
-        // Same founders, no food: Saurans (low metabolism, high starve-at)
-        // must all live longer than the Humans.
+    fn saurans_outlast_gorathi_without_food() {
+        // No food: Saurans (low metabolism, high starve-at) must all live
+        // longer than the Gorathi founders (high metabolism).
         let mut w = World::new(5, 64, 64);
+        assert_eq!(w.tribes[0].species, SpeciesId::GORATHI);
         let capital = w.tribes[0].capital().unwrap().clone();
         w.tribes[0].species = SpeciesId::SAURAN;
         for _ in 0..5 {
@@ -1617,7 +1643,7 @@ mod tests {
             w.step(&[]);
             let alive = |s: SpeciesId| w.villagers.iter().any(|v| v.species == s);
             let all = |s: SpeciesId| w.villagers.iter().filter(|v| v.species == s).count() == 5;
-            if alive(H) {
+            if alive(SpeciesId::GORATHI) {
                 last_human = t;
             }
             if first_sauran.is_none() && !all(SpeciesId::SAURAN) {

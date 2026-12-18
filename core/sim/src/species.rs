@@ -8,23 +8,39 @@
 //! A row describes a body, never a culture: how long its people live, how
 //! fast they grow up and breed, how much they eat, how far they walk and see,
 //! how much they carry. Temperament, faith and skill belong to tribes and
-//! people. Percent fields are against a Human's 100, and every one is an
-//! integer, like all sim data.
+//! people. Percent fields are against a middling reference body (100), and
+//! every one is an integer, like all sim data. There are no Humans: every
+//! species is our own fantasy people.
 
 use serde::{Deserialize, Serialize};
 
 /// Which species a creature is. Values are part of the C ABI and saves, so
-/// never renumber one; add new species at the end. Reserved, in roster
-/// order: 0 Human, 1 Sauran, 2 Vargari, 3 Gorathi, 4 Aelvari, 5 Durnari,
-/// 6 Mirethi, 7 Avarin.
+/// never renumber one once 1.0 ships; add new species at the end.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct SpeciesId(pub u8);
 
 impl SpeciesId {
-    pub const HUMAN: SpeciesId = SpeciesId(0);
+    /// Big and strong: carry and quarry well, shrug off sickness, eat the
+    /// most and fit fewer to a house.
+    pub const GORATHI: SpeciesId = SpeciesId(0);
     /// Cold-blooded: eat little and outlast hunger, long-lived, but slow to
     /// breed and grow up, and they want more room.
     pub const SAURAN: SpeciesId = SpeciesId(1);
+    /// Small, green and short-lived: grow up fast, breed fast and cheaply,
+    /// pack in tight, but frail and weak.
+    pub const GRIVVEN: SpeciesId = SpeciesId(2);
+    /// The Grivven's taller, orange kin from the same family tree: sturdier,
+    /// longer-lived and slower to breed.
+    pub const VARKATHI: SpeciesId = SpeciesId(3);
+    /// Bearfolk: huge appetite but long hunger endurance, strong foragers
+    /// and carriers, slow to breed, and they want room.
+    pub const URSARI: SpeciesId = SpeciesId(4);
+    /// Sylvan and very long-lived, skilled foragers, but very slow to grow
+    /// up and breed.
+    pub const AELVARI: SpeciesId = SpeciesId(5);
+    /// Amphibious: fast breeders and the best foragers, but frail, slow on
+    /// land and poor at stone.
+    pub const MIRETHI: SpeciesId = SpeciesId(6);
 
     /// This species' traits. Unknown ids fall back to the first species.
     pub fn traits(self) -> &'static SpeciesTraits {
@@ -36,10 +52,14 @@ impl SpeciesId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpeciesTraits {
     pub name: &'static str,
+    /// Placeholder colour (0xRRGGBB) for Unity until the species has art.
+    /// Presentation only: the sim never reads it.
+    pub tint: u32,
     pub life: Life,
     pub body: Body,
     pub work: Work,
     pub senses: Senses,
+    pub land: Land,
 }
 
 /// Life and reproduction.
@@ -54,7 +74,7 @@ pub struct Life {
     /// Food a tribe spends to raise one child of this species.
     pub birth_food_cost: u32,
     /// Percent chance that a growth check with food and room to spare
-    /// brings a birth (100 = always; above 100 counts as 100 for now).
+    /// brings a birth. Above 100, the rest is the chance of twins.
     pub fertility: u32,
 }
 
@@ -97,10 +117,26 @@ pub struct Senses {
     pub sight: u32,
 }
 
+/// Land: what a tribe looks for when it picks a region to settle. A coarse
+/// stand-in until climate and biomes (0.8); a preference, never a ban.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Land {
+    /// Weight, percent, of each kind of land tile when a tribe scores a
+    /// region: open land (any land tile), forest, hills and berry bushes.
+    pub affinity: [u32; 4],
+}
+
+/// Indexes into [`Land::affinity`].
+pub const OPEN_LAND: usize = 0;
+pub const FOREST: usize = 1;
+pub const HILLS: usize = 2;
+pub const BERRIES: usize = 3;
+
 impl SpeciesTraits {
-    /// Every number in the row, each oriented so that higher is better for
-    /// the species, in a fixed order. The Pareto test compares rows with it,
-    /// and the fingerprint test hashes it.
+    /// Every number in the row that is better or worse, each oriented so
+    /// that higher is better for the species, in a fixed order. The Pareto
+    /// test compares rows with it. Land affinity is a taste, not an
+    /// advantage, so it is left out here (the fingerprint hashes it too).
     pub fn columns(&self) -> [i64; 17] {
         let (l, b, w, s) = (&self.life, &self.body, &self.work, &self.senses);
         [
@@ -127,32 +163,36 @@ impl SpeciesTraits {
 
 /// The trait table, indexed by [`SpeciesId`]. Changing a row changes the
 /// rules: bump `SIM_VERSION`, re-record the golden replay and update
-/// [`SPECIES_FINGERPRINT`].
+/// [`SPECIES_FINGERPRINT`]. Percents are against a middling reference body
+/// (100); no species is the reference.
 pub const SPECIES: &[SpeciesTraits] = &[
     SpeciesTraits {
-        name: "Human",
+        name: "Gorathi",
+        tint: 0x5E7A3A,
         life: Life {
-            min_lifespan: 6_000,
-            lifespan_spread: 3_000,
-            adult_age: 900,
-            birth_food_cost: 15,
-            fertility: 100,
+            min_lifespan: 5_000,
+            lifespan_spread: 2_500,
+            adult_age: 750,
+            birth_food_cost: 18,
+            fertility: 110,
         },
         body: Body {
-            metabolism: 100,
+            metabolism: 125,
             starve_at: 100,
-            fatigue: 100,
-            carry: 100,
-            per_house: 4,
+            fatigue: 95,
+            carry: 150,
+            per_house: 3,
             speed: 100,
-            sickness_resist: 100,
-            crowd_tolerance: 20,
+            sickness_resist: 120,
+            crowd_tolerance: 22,
         },
-        work: Work { gather: [100, 100, 100] },
-        senses: Senses { sight: 8 },
+        work: Work { gather: [95, 115, 120] },
+        senses: Senses { sight: 7 },
+        land: Land { affinity: [120, 90, 120, 90] },
     },
     SpeciesTraits {
         name: "Sauran",
+        tint: 0x3FA58C,
         life: Life {
             min_lifespan: 7_500,
             lifespan_spread: 4_000,
@@ -172,13 +212,134 @@ pub const SPECIES: &[SpeciesTraits] = &[
         },
         work: Work { gather: [110, 90, 100] },
         senses: Senses { sight: 8 },
+        land: Land { affinity: [100, 100, 80, 120] },
+    },
+    SpeciesTraits {
+        name: "Grivven",
+        tint: 0x8BC34A,
+        life: Life {
+            min_lifespan: 3_500,
+            lifespan_spread: 1_500,
+            adult_age: 450,
+            birth_food_cost: 8,
+            fertility: 140,
+        },
+        body: Body {
+            metabolism: 80,
+            starve_at: 75,
+            fatigue: 110,
+            carry: 70,
+            per_house: 6,
+            speed: 105,
+            sickness_resist: 80,
+            crowd_tolerance: 30,
+        },
+        work: Work { gather: [100, 85, 90] },
+        senses: Senses { sight: 9 },
+        land: Land { affinity: [100, 120, 100, 100] },
+    },
+    SpeciesTraits {
+        name: "Varkathi",
+        tint: 0xE07B28,
+        life: Life {
+            min_lifespan: 5_500,
+            lifespan_spread: 2_500,
+            adult_age: 800,
+            birth_food_cost: 16,
+            fertility: 100,
+        },
+        body: Body {
+            metabolism: 110,
+            starve_at: 100,
+            fatigue: 90,
+            carry: 120,
+            per_house: 4,
+            speed: 100,
+            sickness_resist: 105,
+            crowd_tolerance: 20,
+        },
+        work: Work { gather: [100, 105, 110] },
+        senses: Senses { sight: 8 },
+        land: Land { affinity: [110, 100, 110, 90] },
+    },
+    SpeciesTraits {
+        name: "Ursari",
+        tint: 0x8B5A2B,
+        life: Life {
+            min_lifespan: 7_000,
+            lifespan_spread: 3_000,
+            adult_age: 1_200,
+            birth_food_cost: 22,
+            fertility: 80,
+        },
+        body: Body {
+            metabolism: 130,
+            starve_at: 150,
+            fatigue: 90,
+            carry: 140,
+            per_house: 3,
+            speed: 95,
+            sickness_resist: 115,
+            crowd_tolerance: 14,
+        },
+        work: Work { gather: [125, 110, 90] },
+        senses: Senses { sight: 8 },
+        land: Land { affinity: [80, 130, 100, 120] },
+    },
+    SpeciesTraits {
+        name: "Aelvari",
+        tint: 0xC9D8E8,
+        life: Life {
+            min_lifespan: 14_000,
+            lifespan_spread: 6_000,
+            adult_age: 2_400,
+            birth_food_cost: 30,
+            fertility: 60,
+        },
+        body: Body {
+            metabolism: 85,
+            starve_at: 110,
+            fatigue: 100,
+            carry: 85,
+            per_house: 4,
+            speed: 110,
+            sickness_resist: 90,
+            crowd_tolerance: 12,
+        },
+        work: Work { gather: [120, 110, 75] },
+        senses: Senses { sight: 10 },
+        land: Land { affinity: [90, 140, 70, 110] },
+    },
+    SpeciesTraits {
+        name: "Mirethi",
+        tint: 0x4AA3D9,
+        life: Life {
+            min_lifespan: 5_000,
+            lifespan_spread: 2_500,
+            adult_age: 750,
+            birth_food_cost: 12,
+            fertility: 125,
+        },
+        body: Body {
+            metabolism: 100,
+            starve_at: 90,
+            fatigue: 110,
+            carry: 90,
+            per_house: 4,
+            speed: 85,
+            sickness_resist: 85,
+            crowd_tolerance: 20,
+        },
+        work: Work { gather: [130, 85, 70] },
+        senses: Senses { sight: 8 },
+        land: Land { affinity: [110, 90, 60, 130] },
     },
 ];
 
 /// A hash of every row of [`SPECIES`]. The fingerprint test fails when a row
 /// changes, as a reminder to bump `SIM_VERSION` and re-record the golden
 /// replay; then set this to the value the test prints.
-pub const SPECIES_FINGERPRINT: u64 = 0xbfe4_5f13_146c_4525;
+pub const SPECIES_FINGERPRINT: u64 = 0x93c0_1c34_8031_61d0;
 
 /// FNV-1a over the name and [`SpeciesTraits::columns`] of every row.
 pub fn table_fingerprint() -> u64 {
@@ -192,6 +353,9 @@ pub fn table_fingerprint() -> u64 {
         eat(0);
         for c in row.columns() {
             c.to_le_bytes().into_iter().for_each(&mut eat);
+        }
+        for a in row.land.affinity {
+            a.to_le_bytes().into_iter().for_each(&mut eat);
         }
     }
     h
