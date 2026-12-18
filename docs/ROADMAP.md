@@ -303,6 +303,10 @@ Suggested order: the second species arrives with tribes (0.4), so different
 tribes can be different species; species traits that matter for AI and war
 arrive with 0.5, 0.11 and 0.12; real models come whenever art is ready, at any point.
 
+The full species design (eight foundational species, a trait matrix, what
+fits now and what waits for climate, balance, and a version plan) is in
+[`docs/SPECIES.md`](SPECIES.md), proposed Dec 2026.
+
 After 1.0: 1.x updates fix bugs and add content (each rules change bumps
 `SIM_VERSION`), while 2.0 work (Phase 2 below) starts on a branch. Public
 multiplayer betas can ship as 1.x versions before 2.0 if wanted.
