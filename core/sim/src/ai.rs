@@ -102,6 +102,8 @@ pub struct Outlook {
     pub housing: u32,
     /// Whether another tribe's settlement borders their home region.
     pub foreigners_near: bool,
+    /// Food per person the tribe wants banked (0 means the default).
+    pub stores: u32,
 }
 
 /// How much the tribe needs each resource, 0..=1000: the emptier the store
@@ -109,7 +111,10 @@ pub struct Outlook {
 pub fn resource_need(o: &Outlook, r: Resource) -> u32 {
     let short_of_room = o.people + 2 >= o.housing;
     let (have, want, floor, top) = match r {
-        Resource::Food => (o.food, 10 + o.people * 8, 200, 1000),
+        Resource::Food => {
+            let per_person = if o.stores == 0 { crate::decisions::BASE_STORES } else { o.stores };
+            (o.food, 10 + o.people * per_person, 200, 1000)
+        }
         Resource::Wood => (o.wood, HOUSE_WOOD_COST * 3, 100, 900),
         Resource::Stone => (o.stone, HOUSE_STONE_COST * 3, 100, 900),
     };
@@ -208,6 +213,7 @@ impl World {
             people: census.tribe_people[v.tribe.0 as usize],
             housing: tribe.housing,
             foreigners_near: self.foreign_hearth(v).is_some(),
+            stores: tribe.stores,
         }
     }
 
@@ -368,10 +374,7 @@ impl World {
         }
         let ga = self.tribes[self.villagers[a].tribe.0 as usize].patron;
         let gb = self.tribes[self.villagers[b].tribe.0 as usize].patron;
-        if ga != gb {
-            self.players[ga.0 as usize].known_gods |= 1u32 << gb.0 as u32;
-            self.players[gb.0 as usize].known_gods |= 1u32 << ga.0 as u32;
-        }
+        self.meet(ga, gb);
     }
 }
 
@@ -423,8 +426,15 @@ mod tests {
     #[test]
     fn hungry_tribes_gather_food() {
         let v = person([50; 8]);
-        let starving =
-            Outlook { food: 0, wood: 0, stone: 0, people: 20, housing: 40, foreigners_near: false };
+        let starving = Outlook {
+            food: 0,
+            wood: 0,
+            stone: 0,
+            people: 20,
+            housing: 40,
+            foreigners_near: false,
+            stores: 0,
+        };
         assert_eq!(resource_need(&starving, Resource::Food), 1000);
         assert_eq!(best(&v, &starving), Choice::Gather(Resource::Food));
         let fed = Outlook { food: 10_000, ..starving };
@@ -433,7 +443,15 @@ mod tests {
 
     #[test]
     fn personality_changes_the_choice() {
-        let o = Outlook { food: 500, wood: 60, stone: 30, people: 20, housing: 40, foreigners_near: true };
+        let o = Outlook {
+            food: 500,
+            wood: 60,
+            stone: 30,
+            people: 20,
+            housing: 40,
+            foreigners_near: true,
+            stores: 0,
+        };
         // The same lonely, worn-out moment, two different people.
         let mut devout = person([50, 50, 100, 10, 50, 50, 10, 50]);
         devout.pray_urge = 700;

@@ -16,6 +16,7 @@
 
 pub mod ai;
 pub mod clock;
+pub mod decisions;
 pub mod faith;
 pub mod input;
 pub mod map;
@@ -51,7 +52,7 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 11;
+pub const SIM_VERSION: u32 = 12;
 
 use serde::{Deserialize, Serialize};
 
@@ -259,6 +260,10 @@ pub struct Stats {
     pub breakaways: u32,
     /// Times a believer talked to someone of another god about their own.
     pub foreign_talks: u32,
+    pub festivals: u32,
+    pub raids: u32,
+    /// Deaths in raids, on both sides.
+    pub raid_deaths: u32,
 }
 
 /// Head counts taken from the villager list: people per tribe and residents
@@ -356,6 +361,9 @@ impl World {
                 housing: START_HOUSING,
                 temperament,
                 omen: None,
+                stores: decisions::BASE_STORES,
+                last_festival: None,
+                last_raid: None,
             });
             world.region_owner[region.0 as usize] = Some(id);
         }
@@ -975,6 +983,22 @@ impl World {
                     h.u64(o.until);
                 }
             }
+            h.u32(tribe.stores);
+            h.u64(tribe.last_festival.map_or(u64::MAX, |t| t));
+            match tribe.last_raid {
+                None => h.u32(0),
+                Some(r) => {
+                    h.u32(1 + r.won as u32);
+                    h.u32(r.target.0);
+                    h.u32(r.region.0);
+                    h.u64(r.tick);
+                    h.u32(r.raiders);
+                    h.u32(r.defenders);
+                    h.u32(r.loot);
+                    h.u32(r.raiders_lost);
+                    h.u32(r.defenders_lost);
+                }
+            }
         }
         h.u32(self.stats.births);
         h.u32(self.stats.deaths);
@@ -983,6 +1007,9 @@ impl World {
         h.u32(self.stats.conversions);
         h.u32(self.stats.breakaways);
         h.u32(self.stats.foreign_talks);
+        h.u32(self.stats.festivals);
+        h.u32(self.stats.raids);
+        h.u32(self.stats.raid_deaths);
         h.0
     }
 }

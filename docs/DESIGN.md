@@ -113,6 +113,20 @@ One species can split between gods, and a god can win a people it never
 created. The player's lever is the same as always: miracles that shift the
 odds, never an order.
 
+### Tribe decisions: festivals and raids — built in 0.5.5
+
+A tribe has no mind apart from its people. When it thinks, it reads its
+temperament from them (their boldness, their faith in the patron) and
+scores what it could do, like a person: a festival for its god when it is
+devout and fed, a raid on a bordering tribe of another god when its people
+are fierce, hungry, or see a rich, thinly held neighbour. A raid is one
+step: the fiercest fifth of the tribe (never the timid) against the
+defenders of one settlement, strength from their traits and numbers, luck
+from the world `Rng`, deaths on both sides and food carried off. Raids
+leave marks (veterans grow bolder and angrier; the raided grow loyal and
+bitter) and make a tribe bank more food. So clashes come from who the
+people are, not from a script. Full war is 0.11.
+
 ### Unity UI + Rust backend — in place
 Rust owns all state and rules (`core/sim`); Unity renders and forwards input
 through the C ABI (`core/ffi`). Keep it that way: when a feature needs new

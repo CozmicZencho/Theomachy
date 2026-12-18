@@ -325,8 +325,13 @@ fn print_tribes(world: &World) {
         .collect();
     println!("{}", faith.join("; "));
     println!(
-        "talks across gods {}, conversions {}, breakaways {}",
-        world.stats.foreign_talks, world.stats.conversions, world.stats.breakaways
+        "talks across gods {}, conversions {}, breakaways {}, festivals {}, raids {} ({} dead)",
+        world.stats.foreign_talks,
+        world.stats.conversions,
+        world.stats.breakaways,
+        world.stats.festivals,
+        world.stats.raids,
+        world.stats.raid_deaths
     );
     println!(
         "{:>5} {:>4} {:>7} {:>6} {:>7} {:>6} {:>6} {:>6} {:>5} {:>5} {:>5} {:>6}  omen",
@@ -344,10 +349,23 @@ fn print_tribes(world: &World) {
         "loyal%"
     );
     for t in &world.tribes {
-        let omen = match t.omen {
+        let mut omen = match t.omen {
             None => String::from("-"),
             Some(o) => format!("region {} {}", o.region.0, if o.heeded { "heeded" } else { "ignored" }),
         };
+        if let Some(r) = t.last_raid {
+            omen += &format!(
+                "; last raid tick {} on tribe {}: {} {} vs {}, loot {}, lost {}/{}",
+                r.tick,
+                r.target.0,
+                if r.won { "won" } else { "lost" },
+                r.raiders,
+                r.defenders,
+                r.loot,
+                r.raiders_lost,
+                r.defenders_lost
+            );
+        }
         let people: Vec<_> = world.villagers.iter().filter(|v| v.tribe == t.id).collect();
         let n = people.len().max(1) as u32;
         let mean_faith = people.iter().map(|v| v.faith as u32).sum::<u32>() / n;

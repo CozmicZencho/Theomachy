@@ -79,6 +79,12 @@ pub struct Tribe {
     pub temperament: Temperament,
     /// The latest omen from its god, if it still remembers it.
     pub omen: Option<Omen>,
+    /// Food per person the tribe wants banked (see `decisions`).
+    pub stores: u32,
+    /// When it last held a festival for its god.
+    pub last_festival: Option<u64>,
+    /// The latest raid it made.
+    pub last_raid: Option<crate::decisions::Raid>,
 }
 
 impl Tribe {
@@ -228,6 +234,12 @@ impl World {
                 self.region_owner[s.region.0 as usize] = None;
             }
             return;
+        }
+        // Feast, raid or neither; then think about land.
+        self.tribe_deeds(id, &census);
+        let census = self.census();
+        if census.tribe_people[ti] == 0 {
+            return; // lost everyone in a raid; the land goes wild next round
         }
 
         let tribe = &self.tribes[ti];

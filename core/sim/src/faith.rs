@@ -278,6 +278,9 @@ impl World {
             housing: housing.max(crate::HOUSE_CAPACITY),
             temperament,
             omen: None,
+            stores: crate::decisions::BASE_STORES,
+            last_festival: None,
+            last_raid: None,
         });
         id
     }

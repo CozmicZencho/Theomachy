@@ -42,6 +42,9 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
   - `faith.rs`: per-person faith (`Villager::god`, `faith`), prayer and
     miracles, swaying in conversation, conversion, gods paid by belief,
     and settlements breaking away into a new or neighbouring tribe.
+  - `decisions.rs`: what a tribe decides as a whole: its `Mood` (read
+    from its people), festivals, raids (`Raid`, resolved in one step) and
+    how much food per person it banks (`Tribe::stores`).
   - `clock.rs`: turns wall time into ticks (pause and speed).
   - `rng.rs`: `Rng` (ChaCha8) and `hash2`, a stateless coordinate hash for generation.
   - `save.rs`: versioned saves of a `Session` (`THEO` magic, a `u16` format
