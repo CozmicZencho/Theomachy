@@ -70,7 +70,7 @@ pub struct TheoRejection {
     pub seq: u32,
     pub player: u8,
     /// 1 unknown player, 2 off the map, 3 not your land, 4 no land nearby,
-    /// 5 nothing to bless, 6 too late, 7 no followers.
+    /// 5 nothing to bless, 6 too late, 7 no followers, 8 not enough faith.
     pub reason: u8,
     /// 1 spawn villager, 2 bless, 3 omen.
     pub command: u8,
@@ -383,6 +383,12 @@ pub extern "C" fn theo_sim_known_gods(handle: *const TheoSim, player: u8) -> u32
     sim(handle).and_then(|s| s.session.world().player(PlayerId(player))).map_or(0, |p| p.known_gods)
 }
 
+/// God `player`'s faith: what its powers cost. 0 for an unknown player.
+#[no_mangle]
+pub extern "C" fn theo_sim_faith(handle: *const TheoSim, player: u8) -> u32 {
+    sim(handle).and_then(|s| s.session.world().player(PlayerId(player))).map_or(0, |p| p.faith)
+}
+
 #[no_mangle]
 pub extern "C" fn theo_sim_tribe_count(handle: *const TheoSim) -> u32 {
     sim(handle).map_or(0, |s| s.session.world().tribes.len() as u32)
@@ -623,6 +629,7 @@ mod tests {
         assert_eq!(theo_sim_copy_settlements(null, ptr::null_mut(), 0), 0);
         theo_sim_cmd_omen(null, 0, 0, 0);
         assert_eq!(theo_sim_known_gods(null, 0), 0);
+        assert_eq!(theo_sim_faith(null, 0), 0);
         theo_sim_destroy(null);
     }
 
@@ -741,6 +748,7 @@ mod tests {
         assert_ne!(tribes[0].omen, 0);
         assert_eq!(theo_sim_known_gods(m, 0), 0, "the two tribes start far apart");
         assert_eq!(theo_sim_known_gods(m, 9), 0);
+        assert!(theo_sim_faith(m, 0) > 0);
         theo_sim_destroy(m);
     }
 }

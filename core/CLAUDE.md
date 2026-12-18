@@ -9,7 +9,7 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
   - `lib.rs`: `World`, villagers, tribe economy (gathering, houses,
     births), `Command`s, command
     validation (`World::apply`), `state_hash` and `SIM_VERSION`.
-  - `player.rs`: `PlayerId`, `Player`, `PantheonId` (always `None` for now),
+  - `player.rs`: `PlayerId`, `Player` (faith, gods met), `PantheonId` (always `None` for now),
     `GameSetup`, `MAX_PLAYERS` (32).
   - `input.rs`: `Input` (a command stamped with tick, player and seq) and
     `Rejection` / `RejectReason`.

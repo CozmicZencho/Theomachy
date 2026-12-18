@@ -47,6 +47,7 @@ namespace Theomachy.Native
         NothingToBless = 5,
         TooLate = 6,
         NoFollowers = 7,
+        NotEnoughFaith = 8,
     }
 
     public enum CommandKind : byte { SpawnVillager = 1, Bless = 2, Omen = 3 }
@@ -74,6 +75,7 @@ namespace Theomachy.Native
                 case RejectReason.NothingToBless: return "no grass there to bless";
                 case RejectReason.TooLate: return "command arrived too late";
                 case RejectReason.NoFollowers: return "no tribe follows you";
+                case RejectReason.NotEnoughFaith: return "not enough faith";
                 default: return "refused";
             }
         }
@@ -239,6 +241,9 @@ namespace Theomachy.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern uint theo_sim_known_gods(IntPtr sim, byte player);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_faith(IntPtr sim, byte player);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern uint theo_sim_tribe_count(IntPtr sim);
@@ -418,6 +423,9 @@ namespace Theomachy.Native
         /// bit per player id.
         /// </summary>
         public uint KnownGods(byte player = LocalPlayer) => TheomachyNative.theo_sim_known_gods(_handle, player);
+
+        /// <summary>A god's faith, which pays for its powers. Believers' prayers refill it.</summary>
+        public uint Faith(byte player = LocalPlayer) => TheomachyNative.theo_sim_faith(_handle, player);
 
         /// <summary>
         /// Copies every tribe, in id order, into <paramref name="buffer"/>,

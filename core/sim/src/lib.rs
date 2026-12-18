@@ -46,7 +46,7 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 7;
+pub const SIM_VERSION: u32 = 8;
 
 use serde::{Deserialize, Serialize};
 
@@ -97,6 +97,16 @@ pub const CROWDED_WORK_BEAT: u64 = 5;
 /// Overpopulation: every growth check, each person at crowding level L dies
 /// of sickness with chance L in this.
 pub const SICKNESS_ODDS: u32 = 400;
+/// Faith: what divine powers cost. A god starts with some, and its
+/// believers' prayers add more every interval.
+pub const START_FAITH: u32 = 100;
+pub const MAX_FAITH: u32 = 1_000;
+pub const FAITH_INTERVAL: u64 = 100;
+pub const FAITH_BASE: u32 = 1;
+pub const BELIEVERS_PER_FAITH: u32 = 5;
+pub const BLESS_FAITH_COST: u32 = 10;
+pub const SPAWN_FAITH_COST: u32 = 25;
+pub const OMEN_FAITH_COST: u32 = 15;
 /// How long a tribe remembers an omen.
 pub const OMEN_TICKS: u64 = 3_000;
 /// Tiles a blessing reaches in each direction (a 5x5 square).
@@ -250,7 +260,13 @@ impl World {
         let map = Map::generate(seed, setup.width, setup.height);
         let players: Vec<Player> = (0u8..)
             .zip(setup.seats())
-            .map(|(i, seat)| Player { id: PlayerId(i), kind: seat.kind, pantheon: None, known_gods: 0 })
+            .map(|(i, seat)| Player {
+                id: PlayerId(i),
+                kind: seat.kind,
+                pantheon: None,
+                known_gods: 0,
+                faith: START_FAITH,
+            })
             .collect();
         let region_count = map.regions.len();
         let starts = tribe::start_regions(&map, players.len());
@@ -394,6 +410,10 @@ impl World {
         if self.tick % TRIBE_THINK_INTERVAL == TRIBE_THINK_INTERVAL / 2 {
             self.tribes_decide();
         }
+        if self.tick % FAITH_INTERVAL == 0 {
+            let census = self.census();
+            self.gather_faith(&census);
+        }
         self.tick += 1;
         rejections
     }
@@ -416,24 +436,26 @@ impl World {
                 let tribe = self.region_owner[region.0 as usize]
                     .filter(|&t| self.tribes[t.0 as usize].patron == input.player)
                     .ok_or(RejectReason::NotYourLand)?;
+                self.spend_faith(input.player, SPAWN_FAITH_COST)?;
                 self.spawn_villager(tribe, region, (x, y));
             }
             Command::Bless { x, y } => {
                 if !self.map.in_bounds(x, y) {
                     return Err(RejectReason::OutOfBounds);
                 }
-                let mut blessed = false;
-                for dy in -BLESS_RADIUS..=BLESS_RADIUS {
-                    for dx in -BLESS_RADIUS..=BLESS_RADIUS {
-                        let (tx, ty) = (x + dx, y + dy);
-                        if self.map.get(tx, ty).is_some_and(|t| t.terrain == Terrain::Grass) {
-                            self.map.set_terrain(tx, ty, Terrain::Berries);
-                            blessed = true;
-                        }
-                    }
-                }
-                if !blessed {
+                let around = || {
+                    (-BLESS_RADIUS..=BLESS_RADIUS)
+                        .flat_map(|dy| (-BLESS_RADIUS..=BLESS_RADIUS).map(move |dx| (x + dx, y + dy)))
+                };
+                let grass: Vec<(i32, i32)> = around()
+                    .filter(|&(tx, ty)| self.map.get(tx, ty).is_some_and(|t| t.terrain == Terrain::Grass))
+                    .collect();
+                if grass.is_empty() {
                     return Err(RejectReason::NothingToBless);
+                }
+                self.spend_faith(input.player, BLESS_FAITH_COST)?;
+                for (tx, ty) in grass {
+                    self.map.set_terrain(tx, ty, Terrain::Berries);
                 }
             }
             Command::Omen { x, y } => {
@@ -445,6 +467,7 @@ impl World {
                 if !self.followers(god).any(|t| !t.settlements.is_empty()) {
                     return Err(RejectReason::NoFollowers);
                 }
+                self.spend_faith(god, OMEN_FAITH_COST)?;
                 let until = self.tick + OMEN_TICKS;
                 for tribe in self.tribes.iter_mut().filter(|t| t.patron == god && !t.settlements.is_empty()) {
                     let heeded = self.rng.chance(tribe.temperament.devotion as u32, 100);
@@ -453,6 +476,28 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// Pays for a divine power, or refuses it with nothing spent.
+    fn spend_faith(&mut self, player: PlayerId, cost: u32) -> Result<(), RejectReason> {
+        let god = &mut self.players[player.0 as usize];
+        god.faith = god.faith.checked_sub(cost).ok_or(RejectReason::NotEnoughFaith)?;
+        Ok(())
+    }
+
+    /// Believers pray: every god gains [`FAITH_BASE`] plus one faith per
+    /// [`BELIEVERS_PER_FAITH`] people in the tribes that follow it, up to
+    /// [`MAX_FAITH`].
+    fn gather_faith(&mut self, census: &Census) {
+        for god in &mut self.players {
+            let believers: u32 = self
+                .tribes
+                .iter()
+                .filter(|t| t.patron == god.id)
+                .map(|t| census.tribe_people[t.id.0 as usize])
+                .sum();
+            god.faith = (god.faith + FAITH_BASE + believers / BELIEVERS_PER_FAITH).min(MAX_FAITH);
+        }
     }
 
     fn spawn_villager(&mut self, tribe: TribeId, home: RegionId, (x, y): (i32, i32)) {
@@ -716,6 +761,7 @@ impl World {
             h.u32(p.kind as u32);
             h.u32(p.pantheon.map_or(0, |id| id.0 as u32 + 1));
             h.u32(p.known_gods);
+            h.u32(p.faith);
         }
         for t in &self.map.tiles {
             h.u32(t.terrain as u32);
@@ -1087,6 +1133,29 @@ mod tests {
             }
         }
         assert!(w.players.iter().any(|p| p.known_gods != 0), "nobody met in 20,000 ticks");
+    }
+
+    #[test]
+    fn powers_cost_faith_and_prayers_refill_it() {
+        let mut w = World::new(3, 64, 64);
+        let (hx, hy) = w.tribes[0].capital().unwrap().hearth;
+        assert_eq!(w.players[0].faith, START_FAITH);
+        assert!(w.step(&[input(&w, P0, 0, Command::SpawnVillager { x: hx, y: hy })]).is_empty());
+        // Tick 0 also brought in the first prayers.
+        let after_spawn =
+            START_FAITH - SPAWN_FAITH_COST + FAITH_BASE + (STARTING_VILLAGERS + 1) / BELIEVERS_PER_FAITH;
+        assert_eq!(w.players[0].faith, after_spawn);
+
+        // Too little faith: refused, nothing spent, nothing changed.
+        w.players[0].faith = OMEN_FAITH_COST - 1;
+        let mut control = w.clone();
+        let rejected = w.step(&[input(&w, P0, 1, Command::Omen { x: hx, y: hy })]);
+        assert_eq!(rejected[0].reason, RejectReason::NotEnoughFaith);
+        control.step(&[]);
+        assert_eq!(w.state_hash(), control.state_hash());
+
+        run(&mut w, FAITH_INTERVAL as u32 * 3);
+        assert!(w.players[0].faith > OMEN_FAITH_COST - 1, "prayers refill faith");
     }
 
     #[test]

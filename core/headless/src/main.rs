@@ -210,6 +210,8 @@ fn print_row(world: &World) {
 /// One line per tribe: who it follows, what it is, what it has.
 fn print_tribes(world: &World) {
     let census = world.census();
+    let faith: Vec<String> = world.players.iter().map(|p| format!("god {}: {}", p.id.0, p.faith)).collect();
+    println!("faith  {}", faith.join("  "));
     println!(
         "{:>5} {:>4} {:>7} {:>6} {:>7} {:>6} {:>6} {:>6} {:>5} {:>5}  omen",
         "tribe", "god", "species", "people", "regions", "food", "wood", "stone", "bold", "devot"

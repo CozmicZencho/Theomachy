@@ -49,6 +49,8 @@ pub struct Player {
     /// border a tribe of the other god. Groundwork for the panel of gods met
     /// so far and for god diplomacy (see the roadmap).
     pub known_gods: u32,
+    /// What this god's powers are paid with. Believers' prayers refill it.
+    pub faith: u32,
 }
 
 impl Player {

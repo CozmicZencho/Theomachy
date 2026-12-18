@@ -44,6 +44,8 @@ pub enum RejectReason {
     TooLate = 6,
     /// The god has no living tribe to send a sign to.
     NoFollowers = 7,
+    /// The god has too little faith for this power.
+    NotEnoughFaith = 8,
 }
 
 impl RejectReason {
@@ -56,6 +58,7 @@ impl RejectReason {
             RejectReason::NothingToBless => "no grass there to bless",
             RejectReason::TooLate => "command arrived too late",
             RejectReason::NoFollowers => "no tribe follows you",
+            RejectReason::NotEnoughFaith => "not enough faith",
         }
     }
 }

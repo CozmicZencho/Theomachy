@@ -81,6 +81,7 @@ namespace Theomachy.UI
             var gods = new System.Text.StringBuilder();
             for (int g = 0; g < 32; g++)
                 if ((met & (1u << g)) != 0) gods.Append(gods.Length == 0 ? "" : ", ").Append($"god {g}");
+            GUILayout.Label($"Your faith: {_host.Sim.Faith()}   (bless 10 · create 25 · omen 15; believers' prayers refill it)");
             GUILayout.Label($"Gods met through your believers: {(gods.Length == 0 ? "none yet" : gods.ToString())}");
             for (int i = 0; i < _host.TribeCount; i++)
             {
