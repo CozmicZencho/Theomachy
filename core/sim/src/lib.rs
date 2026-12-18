@@ -14,6 +14,7 @@
 //! [`World`] is pure game state. Pacing (pause and speed), the input queue and
 //! the replay log live in a [`Session`], which drives a world.
 
+pub mod ai;
 pub mod clock;
 pub mod input;
 pub mod map;
@@ -27,6 +28,7 @@ pub mod session;
 pub mod species;
 pub mod tribe;
 
+pub use ai::{resource_need, utility, work_liking, Choice, Outlook, Task};
 pub use clock::Clock;
 pub use input::{Input, RejectReason, Rejection};
 pub use map::{Island, IslandId, Map, Resource, Terrain, Tile};
@@ -48,7 +50,7 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 9;
+pub const SIM_VERSION: u32 = 10;
 
 use serde::{Deserialize, Serialize};
 
@@ -147,6 +149,13 @@ pub enum Activity {
     Walking = 1,
     Gathering = 2,
     Returning = 3,
+    /// Resting at the hearth.
+    Resting = 4,
+    /// Praying at the hearth.
+    Praying = 5,
+    /// Talking with whoever is at the hearth (their own, or a neighbouring
+    /// tribe's when visiting).
+    Talking = 6,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -159,6 +168,8 @@ pub struct Villager {
     pub x: i32,
     pub y: i32,
     pub activity: Activity,
+    /// Why they are walking, or what they will do when they arrive.
+    pub task: Task,
     /// What this villager is out to fetch.
     pub job: Resource,
     pub carrying: Option<(Resource, u16)>,
@@ -174,6 +185,11 @@ pub struct Villager {
     pub personality: Personality,
     /// The ids of their two parents; 0 for founders and people a god made.
     pub parents: [u32; 2],
+    /// Needs, 0..=[`ai::NEED_MAX`]: tiredness from work, the wish for
+    /// company, and the urge to pray. The utility AI reads them.
+    pub fatigue: u16,
+    pub loneliness: u16,
+    pub pray_urge: u16,
 }
 
 /// How a person came into the world.
@@ -433,15 +449,16 @@ impl World {
         self.villagers = alive;
         self.mourn(&mut dead);
 
+        if self.tick % ai::TALK_ROUND == 0 {
+            self.conversations();
+        }
         if self.tick % BERRY_REGROW_INTERVAL == 0 {
             self.regrow_berries();
         }
         if self.tick % GROWTH_INTERVAL == 0 {
             self.grow_tribes();
         }
-        if self.tick % TRIBE_THINK_INTERVAL == TRIBE_THINK_INTERVAL / 2 {
-            self.tribes_decide();
-        }
+        self.tribes_decide();
         if self.tick % FAITH_INTERVAL == 0 {
             let census = self.census();
             self.gather_faith(&census);
@@ -572,6 +589,7 @@ impl World {
             x,
             y,
             activity: Activity::Idle,
+            task: Task::Gather,
             job: Resource::Food,
             carrying: None,
             path: Vec::new(),
@@ -582,6 +600,9 @@ impl World {
             lifespan,
             personality,
             parents,
+            fatigue: 0,
+            loneliness: 0,
+            pray_urge: 0,
         });
         self.stats.births += 1;
     }
@@ -615,8 +636,10 @@ impl World {
             return false;
         }
 
+        self.grow_needs(v);
         match v.activity {
-            Activity::Idle => self.choose_task(v, census),
+            Activity::Idle => self.think(v, census),
+            Activity::Resting | Activity::Praying | Activity::Talking => self.keep_busy(v),
             Activity::Walking | Activity::Returning => {
                 if v.move_cooldown > 0 {
                     v.move_cooldown -= 1;
@@ -633,7 +656,9 @@ impl World {
                 }
             }
             Activity::Gathering => {
-                if beat % CROWDED_WORK_BEAT >= crowding {
+                // The weary work every other beat.
+                let weary = v.fatigue >= ai::WEARY_AT && beat % 2 == 1;
+                if beat % CROWDED_WORK_BEAT >= crowding && !weary {
                     v.work_left = v.work_left.saturating_sub(1);
                 }
                 if v.work_left == 0 {
@@ -644,49 +669,13 @@ impl World {
         true
     }
 
-    fn choose_task(&mut self, v: &mut Villager, census: &Census) {
-        // Food first when the larder is thin. Otherwise a quarter of the
-        // villagers (by id) cut wood and a quarter quarry stone, until there is
-        // enough banked for a couple of houses; everyone else gathers food.
-        let s = self.tribes[v.tribe.0 as usize].stockpile;
-        let people = census.tribe_people[v.tribe.0 as usize];
-        let hungry_tribe = s.food < 10 + people * 4;
-        // Those who have starved once gather food long after the rest stop.
-        let hoarder = v.personality.has(Quirk::FamineScarred) && s.food < people * 8;
-        v.job = match v.id % 4 {
-            _ if hungry_tribe || hoarder => Resource::Food,
-            2 if s.wood < HOUSE_WOOD_COST * 3 => Resource::Wood,
-            3 if s.stone < HOUSE_STONE_COST * 3 => Resource::Stone,
-            _ => Resource::Food,
-        };
-        let job = v.job;
-        let tribe = v.tribe;
-        // People keep off land another tribe holds; free land is anyone's.
-        let (map, owners) = (&self.map, &self.region_owner);
-        let ours = |x: i32, y: i32| {
-            map.region_at(x, y).map_or(true, |r| owners[r.0 as usize].map_or(true, |o| o == tribe))
-        };
-        let path = map
-            .find_path((v.x, v.y), |x, y, t| t.amount > 0 && t.terrain.resource() == Some(job) && ours(x, y))
-            .or_else(|| {
-                // Nothing of that kind left: take anything gatherable.
-                map.find_path((v.x, v.y), |x, y, t| {
-                    t.amount > 0 && t.terrain.resource().is_some() && ours(x, y)
-                })
-            });
-        if let Some(path) = path {
-            v.path = path;
-            v.activity = Activity::Walking;
-            v.move_cooldown = MOVE_TICKS;
-        }
-    }
-
     fn arrive(&mut self, v: &mut Villager) {
         match v.activity {
-            Activity::Walking => {
+            Activity::Walking if v.task == Task::Gather => {
                 v.activity = Activity::Gathering;
                 v.work_left = gather_ticks(&v.personality);
             }
+            Activity::Walking => self.arrive_for(v),
             Activity::Returning => {
                 if let Some((resource, amount)) = v.carrying.take() {
                     self.tribes[v.tribe.0 as usize].stockpile.add(resource, amount as u32);
@@ -922,6 +911,10 @@ impl World {
             h.u32(v.personality.quirks);
             h.u32(v.parents[0]);
             h.u32(v.parents[1]);
+            h.u32(v.task as u32);
+            h.u32(v.fatigue as u32);
+            h.u32(v.loneliness as u32);
+            h.u32(v.pray_urge as u32);
         }
         h.u32(self.tribes.len() as u32);
         for tribe in &self.tribes {
@@ -1396,6 +1389,37 @@ mod tests {
         let made: Vec<&Villager> = w.villagers.iter().filter(|v| v.personality.has(Quirk::Godmade)).collect();
         assert_eq!(made.len(), 1, "one person made by the god");
         assert_eq!(made[0].parents, [0, 0]);
+    }
+
+    #[test]
+    fn devout_and_sociable_people_live_differently() {
+        // One world, run twice: once with everyone devout and reserved,
+        // once with everyone doubting and talkative.
+        let base = World::new(12345, 64, 64);
+        let mut devout = base.clone();
+        let mut chatty = base;
+        let set = |w: &mut World, piety: u8, soc: u8| {
+            for v in &mut w.villagers {
+                v.personality.traits[Trait::Piety as usize] = piety;
+                v.personality.traits[Trait::Sociability as usize] = soc;
+            }
+        };
+        set(&mut devout, 100, 0);
+        set(&mut chatty, 0, 100);
+        let (mut prayers, mut talks) = ([0u32; 2], [0u32; 2]);
+        for _ in 0..3_000 {
+            for (i, w) in [&mut devout, &mut chatty].into_iter().enumerate() {
+                w.step(&[]);
+                // Newborns take after these parents' nature, not the
+                // override, so keep only the founders in the count.
+                for v in w.villagers.iter().filter(|v| v.id <= STARTING_VILLAGERS) {
+                    prayers[i] += (v.activity == Activity::Praying) as u32;
+                    talks[i] += (v.activity == Activity::Talking) as u32;
+                }
+            }
+        }
+        assert!(prayers[0] > prayers[1] * 3 + 10, "prayers {prayers:?}");
+        assert!(talks[1] > talks[0] * 3 + 10, "talks {talks:?}");
     }
 
     #[test]

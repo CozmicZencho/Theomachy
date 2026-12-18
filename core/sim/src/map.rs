@@ -266,6 +266,27 @@ impl Map {
     pub fn find_path(
         &self,
         start: (i32, i32),
+        is_goal: impl FnMut(i32, i32, &Tile) -> bool,
+    ) -> Option<Vec<(i32, i32)>> {
+        self.search_path(start, i32::MAX, is_goal)
+    }
+
+    /// Like [`Map::find_path`], but never strays more than `radius` tiles
+    /// from `start` along either axis, so a goal that can't be reached
+    /// costs a small search, not the whole island.
+    pub fn find_path_near(
+        &self,
+        start: (i32, i32),
+        radius: i32,
+        is_goal: impl FnMut(i32, i32, &Tile) -> bool,
+    ) -> Option<Vec<(i32, i32)>> {
+        self.search_path(start, radius, is_goal)
+    }
+
+    fn search_path(
+        &self,
+        start: (i32, i32),
+        radius: i32,
         mut is_goal: impl FnMut(i32, i32, &Tile) -> bool,
     ) -> Option<Vec<(i32, i32)>> {
         if !self.in_bounds(start.0, start.1) {
@@ -297,6 +318,9 @@ impl Map {
         while let Some((x, y)) = search.queue.pop_front() {
             for (dx, dy) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
                 let (nx, ny) = (x + dx, y + dy);
+                if (nx - start.0).abs() > radius || (ny - start.1).abs() > radius {
+                    continue;
+                }
                 let Some(tile) = self.get(nx, ny) else { continue };
                 let ni = self.index(nx, ny);
                 if search.seen[ni] == stamp || !tile.terrain.walkable() {

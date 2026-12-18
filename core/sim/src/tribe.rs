@@ -138,6 +138,12 @@ pub(crate) fn start_regions(map: &Map, count: usize) -> Vec<RegionId> {
     chosen
 }
 
+/// The tick (modulo [`TRIBE_THINK_INTERVAL`]) on which a tribe thinks:
+/// spread by a stride coprime to 100, so neighbouring ids think far apart.
+pub fn tribe_slot(id: TribeId) -> u64 {
+    (id.0 as u64 * 37 + TRIBE_THINK_INTERVAL / 2) % TRIBE_THINK_INTERVAL
+}
+
 /// How keen a person is to leave home for new land.
 pub fn wanderlust(p: &Personality) -> u32 {
     let mut w = p.get(Trait::Boldness) * 2 + p.get(Trait::Curiosity) + p.get(Trait::Ambition) / 2;
@@ -160,18 +166,20 @@ pub fn crowding_percent(residents: u32, land_tiles: u32, species: SpeciesId) -> 
 }
 
 impl World {
-    /// Every tribe takes stock and decides what to do, on its own. Tribes
-    /// take turns going first, so no seat always gets first pick of land.
+    /// Tribes take stock and decide what to do, on their own, each on its
+    /// own slot of [`TRIBE_THINK_INTERVAL`] ticks (staggered by id), so 32
+    /// tribes never all think on one tick.
     pub(crate) fn tribes_decide(&mut self) {
-        let n = self.tribes.len();
-        if n == 0 {
+        let slot = self.tick % TRIBE_THINK_INTERVAL;
+        let thinking: Vec<TribeId> =
+            self.tribes.iter().map(|t| t.id).filter(|id| tribe_slot(*id) == slot).collect();
+        if thinking.is_empty() {
             return;
         }
-        let first = (self.tick / TRIBE_THINK_INTERVAL % n as u64) as usize;
         // Tiles don't change while tribes think, so one count serves them all.
         let riches = self.region_riches();
-        for k in 0..n {
-            self.tribe_decides(TribeId(((first + k) % n) as u32), &riches);
+        for id in thinking {
+            self.tribe_decides(id, &riches);
         }
     }
 

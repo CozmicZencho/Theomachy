@@ -378,6 +378,15 @@ fn print_people(world: &World) {
             .map(|(q, c)| format!("{} {c}", q.name()))
             .collect();
         println!("{:>5} {:>6}  {}  {}; {}", t.id.0, n, means.join(" "), top.join(", "), quirks.join(", "));
+        // What they are up to right now, by task.
+        let mut doing = [0u32; 6];
+        for v in &people {
+            doing[v.task as usize] += 1;
+        }
+        println!(
+            "{:>12} gathering {}, resting {}, praying {}, talking {}, visiting {}, exploring {}",
+            "", doing[0], doing[1], doing[2], doing[3], doing[4], doing[5]
+        );
     }
 }
 

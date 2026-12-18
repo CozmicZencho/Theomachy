@@ -34,6 +34,10 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
   - `personality.rs`: `Personality` (eight integer `Trait`s, inborn
     `nature`, `Quirk` bits), inheritance with species leaning and
     mutation, learned quirks, and `Archetype` names read from trait mixes.
+  - `ai.rs`: the utility AI. Needs (fatigue, loneliness, urge to pray),
+    `Choice`s scored by `utility` from needs and traits, staggered
+    thinking, `Task` (why a person walks), and conversations (talkers
+    paired by region every `TALK_ROUND` ticks).
   - `clock.rs`: turns wall time into ticks (pause and speed).
   - `rng.rs`: `Rng` (ChaCha8) and `hash2`, a stateless coordinate hash for generation.
   - `save.rs`: versioned saves of a `Session` (`THEO` magic, a `u16` format

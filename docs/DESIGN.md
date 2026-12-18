@@ -75,6 +75,23 @@ the trait mix for the UI; the rules read the traits, never the name. Small
 founding groups drift apart, so one tribe can turn out mostly opportunists
 and its neighbour mostly zealots.
 
+### Utility AI — built in 0.5.3
+
+People choose, nobody orders them. An idle person scores each thing they
+could do (gather food, wood or stone, rest, pray, talk at the hearth, visit
+the neighbours, explore) with integer weights from their needs and their
+traits, adds a small whim, and does the best. The tribe's stores set how
+much each resource is needed; diligence scales the will to work; fatigue
+and low diligence pull toward rest; piety and hard times toward prayer;
+sociability builds loneliness, and curiosity turns it toward strangers.
+Everyone also has a lifelong liking for some kinds of work. So a tribe of
+zealots spends visibly more time at the hearth praying, and a tribe of
+gossips more time talking, from the same rules.
+
+It stays cheap and deterministic: integer scores, ties to a fixed order,
+each person thinking on their own beat (every 4 ticks, offset by id), each
+tribe on its own slot of its 100-tick round, and bounded searches.
+
 ### Unity UI + Rust backend — in place
 Rust owns all state and rules (`core/sim`); Unity renders and forwards input
 through the C ABI (`core/ffi`). Keep it that way: when a feature needs new
