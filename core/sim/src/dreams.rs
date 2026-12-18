@@ -23,8 +23,9 @@
 //! - **unchecked** (nobody could reach it in time): the dreamer's faith in
 //!   it fades a little.
 //!
-//! Sending a dream costs [`DREAM_FAITH_COST`]. Domains (0.6) will limit
-//! which symbols a god can use; for now every god has all of them.
+//! Sending a dream costs [`DREAM_FAITH_COST`]. A god with a creature domain
+//! (0.6.3) appears only as that domain's creatures; a god without one may
+//! use any symbol.
 
 use crate::ai::Task;
 use crate::personality::{Quirk, Trait};
@@ -313,7 +314,7 @@ impl World {
 }
 
 /// A stand-in while a villager is taken out of the list to be updated.
-fn placeholder() -> crate::Villager {
+pub(crate) fn placeholder() -> crate::Villager {
     crate::Villager {
         id: 0,
         species: crate::SpeciesId::VARKATHI,
@@ -336,6 +337,7 @@ fn placeholder() -> crate::Villager {
         fatigue: 0,
         loneliness: 0,
         pray_urge: 0,
+        guide: None,
         god: PlayerId(0),
         faith: 0,
     }

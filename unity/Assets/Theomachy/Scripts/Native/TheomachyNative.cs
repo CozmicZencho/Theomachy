@@ -42,6 +42,9 @@ namespace Theomachy.Native
         /// <summary>Dreams people checked and found true, or false.</summary>
         public uint DreamsTrue;
         public uint DreamsFalse;
+        /// <summary>Creature guidances that led someone to food, or to nothing.</summary>
+        public uint GuidesFound;
+        public uint GuidesFailed;
         /// <summary>People who believe in the local god, wherever they live.</summary>
         public uint LocalBelievers;
         public byte Speed;
@@ -63,9 +66,13 @@ namespace Theomachy.Native
         NotEnoughFaith = 8,
         NoSuchPerson = 9,
         UnknownDream = 10,
+        NoDomain = 11,
+        DomainNotAllowed = 12,
+        TooFar = 13,
+        NotYourCreature = 14,
     }
 
-    public enum CommandKind : byte { SpawnVillager = 1, Bless = 2, Omen = 3, Dream = 4 }
+    public enum CommandKind : byte { SpawnVillager = 1, Bless = 2, Omen = 3, Dream = 4, ChooseDomain = 5, Guide = 6 }
 
     /// <summary>A command the sim refused, and why.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -93,6 +100,10 @@ namespace Theomachy.Native
                 case RejectReason.NotEnoughFaith: return "not enough faith";
                 case RejectReason.NoSuchPerson: return "that person is gone";
                 case RejectReason.UnknownDream: return "no such dream";
+                case RejectReason.NoDomain: return "choose a creature domain first";
+                case RejectReason.DomainNotAllowed: return "a god chooses its domain once";
+                case RejectReason.TooFar: return "too far for your creatures";
+                case RejectReason.NotYourCreature: return "that creature is not of your domain";
                 default: return "refused";
             }
         }
@@ -101,7 +112,7 @@ namespace Theomachy.Native
     public enum Activity : byte { Idle = 0, Walking = 1, Gathering = 2, Returning = 3, Resting = 4, Praying = 5, Talking = 6 }
 
     /// <summary>Why a person is walking, or what they will do when they arrive.</summary>
-    public enum PersonTask : byte { Gather = 0, Rest = 1, Pray = 2, Talk = 3, Visit = 4, Explore = 5, CheckDream = 6 }
+    public enum PersonTask : byte { Gather = 0, Rest = 1, Pray = 2, Talk = 3, Visit = 4, Explore = 5, CheckDream = 6, FollowCreature = 7 }
 
     /// <summary>The creature a god appears as in a dream.</summary>
     public enum DreamSymbol : byte { Wolf = 0, Heron = 1, Serpent = 2, Stag = 3, Owl = 4, Bear = 5, Salmon = 6, Beetle = 7 }
@@ -142,6 +153,57 @@ namespace Theomachy.Native
         public PersonTask Task;
         /// <summary>The tribe this villager belongs to.</summary>
         public uint Tribe;
+    }
+
+    /// <summary>One creature domain, for display (theo_domain_info).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TheoDomain
+    {
+        /// <summary>UTF-8 name, padded with zero bytes.</summary>
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
+        public byte[] Name;
+        /// <summary>Faith a guidance costs.</summary>
+        public uint GuideCost;
+        /// <summary>Farthest place from the person, in tiles each way.</summary>
+        public uint Reach;
+        /// <summary>Base percent chance that a person follows.</summary>
+        public uint Lure;
+        /// <summary>0 berry bushes, 1 the water's edge, 2 any grass or forest.</summary>
+        public uint Finds;
+        /// <summary>Dream symbols it may use, one bit per <see cref="DreamSymbol"/>.</summary>
+        public uint Symbols;
+
+        public string NameText
+        {
+            get
+            {
+                int len = Array.IndexOf(Name, (byte)0);
+                return System.Text.Encoding.UTF8.GetString(Name, 0, len < 0 ? Name.Length : len);
+            }
+        }
+
+        public bool HasSymbol(DreamSymbol s) => (Symbols & (1u << (int)s)) != 0;
+    }
+
+    /// <summary>The creature domains, read once from the plugin.</summary>
+    public static class DomainTable
+    {
+        static TheoDomain[] _domains;
+
+        public static TheoDomain[] All
+        {
+            get
+            {
+                if (_domains != null) return _domains;
+                uint count = TheomachyNative.theo_domain_count();
+                _domains = new TheoDomain[count];
+                for (uint i = 0; i < count; i++) TheomachyNative.theo_domain_info(i, out _domains[i]);
+                return _domains;
+            }
+        }
+
+        public static string FindsText(uint finds) =>
+            finds == 1 ? "food at the water's edge" : finds == 2 ? "grubs on any open land" : "berry bushes";
     }
 
     /// <summary>One species, for display (theo_species_info).</summary>
@@ -306,6 +368,7 @@ namespace Theomachy.Native
                 case PersonTask.Visit: return "visiting a neighbouring tribe";
                 case PersonTask.Explore: return activity == Activity.Walking ? "exploring" : "idle";
                 case PersonTask.CheckDream: return "going to see if a dream was true";
+                case PersonTask.FollowCreature: return "following a creature";
                 default: return "idle";
             }
         }
@@ -398,7 +461,7 @@ namespace Theomachy.Native
     /// <summary>Raw entry points. Prefer the <see cref="NativeSim"/> wrapper.</summary>
     public static class TheomachyNative
     {
-        public const uint AbiVersion = 7;
+        public const uint AbiVersion = 8;
 
         /// <summary>Region id stored for water tiles, which belong to no region.</summary>
         public const uint NoRegion = 0xFFFFFFFF;
@@ -415,6 +478,24 @@ namespace Theomachy.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern uint theo_sim_version();
+
+        /// <summary>What theo_sim_domain gives for a god with no domain yet.</summary>
+        public const uint NoDomain = 0xFFFFFFFF;
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_domain_count();
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_domain_info(uint id, out TheoDomain info);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_domain(IntPtr sim, byte player);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void theo_sim_cmd_choose_domain(IntPtr sim, byte player, byte domain);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void theo_sim_cmd_guide(IntPtr sim, byte player, uint person, int x, int y);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern uint theo_species_count();
@@ -722,6 +803,17 @@ namespace Theomachy.Native
         /// </summary>
         public void Dream(uint person, int x, int y, DreamSymbol symbol, DreamMeaning meaning, byte player = LocalPlayer) =>
             TheomachyNative.theo_sim_cmd_dream(_handle, player, person, x, y, (byte)symbol, (byte)meaning);
+
+        /// <summary>A god's creature domain, or <see cref="TheomachyNative.NoDomain"/> before it chooses.</summary>
+        public uint Domain(byte player = LocalPlayer) => TheomachyNative.theo_sim_domain(_handle, player);
+
+        /// <summary>Chooses the god's creature domain, once. The sim may refuse it.</summary>
+        public void ChooseDomain(uint domain, byte player = LocalPlayer) =>
+            TheomachyNative.theo_sim_cmd_choose_domain(_handle, player, (byte)domain);
+
+        /// <summary>Sends a creature to lead a person to food at a place. They decide whether to follow.</summary>
+        public void Guide(uint person, int x, int y, byte player = LocalPlayer) =>
+            TheomachyNative.theo_sim_cmd_guide(_handle, player, person, x, y);
 
         /// <summary>People who believe in a god, wherever they live.</summary>
         public uint Believers(byte player = LocalPlayer) => TheomachyNative.theo_sim_believers(_handle, player);

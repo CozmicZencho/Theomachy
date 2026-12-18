@@ -183,7 +183,8 @@ namespace Theomachy.UI
             GUILayout.Label($"Islands {_host.Sim.IslandCount}   Regions {_host.RegionCount}" +
                             (_map != null ? $"   Map view: {_map.View} (R)" : ""));
             GUILayout.Label($"Conversions {s.Conversions} · breakaways {s.Breakaways} · festivals {s.Festivals}\n" +
-                            $"Raids {s.Raids} ({s.RaidDeaths} dead) · dreams true {s.DreamsTrue}, false {s.DreamsFalse}", _rich);
+                            $"Raids {s.Raids} ({s.RaidDeaths} dead) · dreams true {s.DreamsTrue}, false {s.DreamsFalse}\n" +
+                            $"Creatures led people to food {s.GuidesFound} times, to nothing {s.GuidesFailed}", _rich);
         }
 
         void DrawFaith()
@@ -191,12 +192,35 @@ namespace Theomachy.UI
             GUILayout.Label($"Your faith: {_host.Sim.Faith()} · believers: {_host.Stats.LocalBelievers}", _rich);
             GUILayout.Label("Bless 10 · create 25 · omen 15 · dream 20. Paid by how strongly your believers " +
                             "believe, wherever they live, and by their prayers and festivals.", _rich);
+            DrawDomain();
             uint met = _host.Sim.KnownGods();
             var gods = new System.Text.StringBuilder();
             for (int g = 0; g < 32; g++)
                 if ((met & (1u << g)) != 0) gods.Append(gods.Length == 0 ? "" : ", ").Append($"god {g}");
             GUILayout.Label($"Gods met through your believers: {(gods.Length == 0 ? "none yet" : gods.ToString())}" +
                             $" (of {_host.Stats.PlayerCount - 1} rivals)", _rich);
+        }
+
+        /// <summary>Your creature domain, or buttons to choose one (once).</summary>
+        void DrawDomain()
+        {
+            var domains = DomainTable.All;
+            uint mine = _host.Sim.Domain();
+            if (mine < domains.Length)
+            {
+                var d = domains[mine];
+                GUILayout.Label($"Your domain: <b>{d.NameText}</b> · guiding a person costs {d.GuideCost} faith, " +
+                                $"reaches {d.Reach} tiles, finds {DomainTable.FindsText(d.Finds)}", _rich);
+                return;
+            }
+            GUILayout.Label("<b>Choose your creature domain</b> (once). Its creatures lead people to food, " +
+                            "and you appear as them in dreams.", _rich);
+            for (uint i = 0; i < domains.Length; i++)
+            {
+                var d = domains[i];
+                string label = $"{d.NameText}: {d.GuideCost} faith, reach {d.Reach}, finds {DomainTable.FindsText(d.Finds)}";
+                if (GUILayout.Button(label)) _host.Sim.ChooseDomain(i);
+            }
         }
 
         /// <summary>Every tribe, yours marked, with what the sim says about it.</summary>
@@ -285,6 +309,22 @@ namespace Theomachy.UI
             if (GUILayout.Button("Send dream", GUILayout.Width(110))) _host.SendDream();
             GUI.enabled = true;
             GUILayout.EndHorizontal();
+
+            // A creature of your domain leads them to the same chosen place.
+            var domains = DomainTable.All;
+            uint mine = _host.Sim.Domain();
+            if (mine < domains.Length)
+            {
+                var d = domains[mine];
+                GUI.enabled = _host.HasDreamPlace && !_host.ChoosingDreamPlace;
+                if (GUILayout.Button($"Send a creature to lead them there ({d.GuideCost} faith, within {d.Reach} tiles)"))
+                    _host.SendGuide();
+                GUI.enabled = true;
+            }
+            else
+            {
+                GUILayout.Label("<i>Choose a creature domain (Faith and gods) to guide people to food.</i>", _rich);
+            }
         }
 
         static string Bar(int value)

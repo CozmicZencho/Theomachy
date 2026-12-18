@@ -17,6 +17,7 @@
 pub mod ai;
 pub mod clock;
 pub mod decisions;
+pub mod domain;
 pub mod dreams;
 pub mod faith;
 pub mod input;
@@ -33,6 +34,7 @@ pub mod tribe;
 
 pub use ai::{resource_need, utility, work_liking, Choice, Outlook, Task};
 pub use clock::Clock;
+pub use domain::{DomainId, Guidance, DOMAINS};
 pub use input::{Input, RejectReason, Rejection};
 pub use map::{Island, IslandId, Map, Resource, Terrain, Tile};
 pub use personality::{Archetype, Personality, Quirk, QuirkKind, Trait};
@@ -53,7 +55,7 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 16;
+pub const SIM_VERSION: u32 = 17;
 
 use serde::{Deserialize, Serialize};
 
@@ -151,6 +153,13 @@ pub enum Command {
     /// The person decides whether to believe it, and others whether to go
     /// and see.
     Dream { person: u32, x: i32, y: i32, symbol: u8, meaning: u8 },
+    /// The god chooses its creature domain (see [`domain`]); once per god,
+    /// and free.
+    ChooseDomain { domain: u8 },
+    /// A creature of the god's domain appears to one person (by villager
+    /// id) and tries to lead them to food at a place. They decide whether
+    /// to follow.
+    Guide { person: u32, x: i32, y: i32 },
 }
 
 /// What a villager is doing. Values are part of the C ABI.
@@ -209,6 +218,8 @@ pub struct Villager {
     pub god: PlayerId,
     /// How strongly they believe, 0..=100.
     pub faith: u8,
+    /// The creature they are following, if any (see [`domain`]).
+    pub guide: Option<Guidance>,
 }
 
 /// How a person came into the world.
@@ -280,6 +291,9 @@ pub struct Stats {
     /// Dreams checked and found true, or false.
     pub dreams_true: u32,
     pub dreams_false: u32,
+    /// Creature guidances that led someone to food, or to nothing.
+    pub guides_found: u32,
+    pub guides_failed: u32,
 }
 
 /// Head counts taken from the villager list: people per tribe and residents
@@ -343,6 +357,7 @@ impl World {
                 kind: seat.kind,
                 pantheon: None,
                 known_gods: 0,
+                domain: None,
                 faith: START_FAITH,
             })
             .collect();
@@ -602,6 +617,10 @@ impl World {
                 else {
                     return Err(RejectReason::UnknownDream);
                 };
+                let domain = self.players[input.player.0 as usize].domain.and_then(|d| d.get());
+                if domain.is_some_and(|d| !d.has_symbol(symbol)) {
+                    return Err(RejectReason::NotYourCreature);
+                }
                 if self.map.region_at(x, y).is_none() {
                     return Err(RejectReason::NoLandNearby);
                 }
@@ -618,6 +637,31 @@ impl World {
                     outcome: dreams::Outcome::Pending,
                 };
                 self.send_dream(input.player, dreamer, dream);
+            }
+            Command::ChooseDomain { domain } => {
+                let god = &mut self.players[input.player.0 as usize];
+                if god.domain.is_some() || DomainId(domain).get().is_none() {
+                    return Err(RejectReason::DomainNotAllowed);
+                }
+                god.domain = Some(DomainId(domain));
+            }
+            Command::Guide { person, x, y } => {
+                if !self.map.in_bounds(x, y) {
+                    return Err(RejectReason::OutOfBounds);
+                }
+                let id = self.players[input.player.0 as usize].domain.ok_or(RejectReason::NoDomain)?;
+                let domain = id.get().ok_or(RejectReason::NoDomain)?;
+                let i =
+                    self.villagers.iter().position(|v| v.id == person).ok_or(RejectReason::NoSuchPerson)?;
+                let v = &self.villagers[i];
+                if (v.x - x).abs() > domain.reach || (v.y - y).abs() > domain.reach {
+                    return Err(RejectReason::TooFar);
+                }
+                if self.map.region_at(x, y).is_none() {
+                    return Err(RejectReason::NoLandNearby);
+                }
+                self.spend_faith(input.player, domain.guide_cost)?;
+                self.guide(i, Guidance { god: input.player, domain: id, place: (x, y) });
             }
         }
         Ok(())
@@ -697,6 +741,7 @@ impl World {
             pray_urge: 0,
             god,
             faith,
+            guide: None,
         });
         self.stats.births += 1;
     }
@@ -990,6 +1035,7 @@ impl World {
             h.u32(p.pantheon.map_or(0, |id| id.0 as u32 + 1));
             h.u32(p.known_gods);
             h.u32(p.faith);
+            h.u32(p.domain.map_or(0, |d| d.0 as u32 + 1));
         }
         for t in &self.map.tiles {
             h.u32(t.terrain as u32);
@@ -1022,6 +1068,15 @@ impl World {
             h.u32(v.move_progress as u32);
             h.u32(v.work_left as u32);
             h.u32(v.hunger);
+            match v.guide {
+                Some(g) => {
+                    h.u32(g.god.0 as u32 + 1);
+                    h.u32(g.domain.0 as u32);
+                    h.u32(g.place.0 as u32);
+                    h.u32(g.place.1 as u32);
+                }
+                None => h.u32(0),
+            }
             h.u32(v.age);
             h.u32(v.lifespan);
             for (t, n) in v.personality.traits.into_iter().zip(v.personality.nature) {
@@ -1112,6 +1167,8 @@ impl World {
         h.u32(self.stats.raid_deaths);
         h.u32(self.stats.dreams_true);
         h.u32(self.stats.dreams_false);
+        h.u32(self.stats.guides_found);
+        h.u32(self.stats.guides_failed);
         h.0
     }
 }

@@ -55,6 +55,8 @@ pub struct Player {
     pub known_gods: u32,
     /// What this god's powers are paid with. Believers' prayers refill it.
     pub faith: u32,
+    /// The creatures this god works through, once chosen (0.6.3).
+    pub domain: Option<crate::DomainId>,
 }
 
 impl Player {

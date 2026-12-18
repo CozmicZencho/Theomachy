@@ -17,12 +17,15 @@
 // Each one null-checks its pointers and documents what it expects instead.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
+use theomachy_sim::domain::Finds;
 use theomachy_sim::dreams::Outcome;
-use theomachy_sim::{Command, GameSetup, PlayerId, RegionId, Session, TribeId, SIM_VERSION, SPECIES};
+use theomachy_sim::{
+    Command, GameSetup, PlayerId, RegionId, Session, TribeId, DOMAINS, SIM_VERSION, SPECIES,
+};
 
 /// Bumped whenever a signature or struct layout here changes. The C# side
 /// checks it at startup so a stale plugin binary fails with a clear message.
-pub const THEO_ABI_VERSION: u32 = 7;
+pub const THEO_ABI_VERSION: u32 = 8;
 
 pub struct TheoSim {
     session: Session,
@@ -67,6 +70,9 @@ pub struct TheoStats {
     pub raid_deaths: u32,
     pub dreams_true: u32,
     pub dreams_false: u32,
+    /// Creature guidances that led someone to food, or to nothing.
+    pub guides_found: u32,
+    pub guides_failed: u32,
     /// People who believe in the local god (player 0), wherever they live.
     pub local_believers: u32,
     pub speed: u8,
@@ -110,10 +116,33 @@ pub struct TheoVillager {
     /// Species id; `theo_species_info` gives its name and placeholder tint.
     pub species: u8,
     /// Why they are walking or what they are doing: 0 gathering, 1 resting,
-    /// 2 praying, 3 talking, 4 visiting, 5 exploring, 6 checking a dream.
+    /// 2 praying, 3 talking, 4 visiting, 5 exploring, 6 checking a dream,
+    /// 7 following a creature.
     pub task: u8,
     /// The tribe this villager belongs to.
     pub tribe: u32,
+}
+
+/// The domain id `theo_sim_domain` gives for a god with none yet.
+pub const THEO_NO_DOMAIN: u32 = u32::MAX;
+
+/// One creature domain, for display (`theo_domain_info`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TheoDomain {
+    /// Name, UTF-8, padded with zero bytes (always at least one).
+    pub name: [u8; 16],
+    /// Faith a guidance costs.
+    pub guide_cost: u32,
+    /// Farthest place from the person, in tiles each way.
+    pub reach: u32,
+    /// Base percent chance that a person follows.
+    pub lure: u32,
+    /// Where its creatures find food: 0 berry bushes, 1 the water's edge,
+    /// 2 any grass or forest.
+    pub finds: u32,
+    /// The dream symbols it may use, one bit per symbol id.
+    pub symbols: u32,
 }
 
 /// One species, for display (`theo_species_info`). Read it from the table
@@ -409,6 +438,8 @@ pub extern "C" fn theo_sim_get_stats(handle: *const TheoSim, out: *mut TheoStats
         raid_deaths: w.stats.raid_deaths,
         dreams_true: w.stats.dreams_true,
         dreams_false: w.stats.dreams_false,
+        guides_found: w.stats.guides_found,
+        guides_failed: w.stats.guides_failed,
         local_believers: w.villagers.iter().filter(|v| v.god == PlayerId(0)).count() as u32,
         speed: clock.speed(),
         paused: clock.paused() as u8,
@@ -528,6 +559,16 @@ pub extern "C" fn theo_sim_copy_regions(handle: *const TheoSim, out: *mut TheoRe
 #[no_mangle]
 pub extern "C" fn theo_sim_known_gods(handle: *const TheoSim, player: u8) -> u32 {
     sim(handle).and_then(|s| s.session.world().player(PlayerId(player))).map_or(0, |p| p.known_gods)
+}
+
+/// God `player`'s creature domain, or `THEO_NO_DOMAIN` if it has not
+/// chosen one (or there is no such player).
+#[no_mangle]
+pub extern "C" fn theo_sim_domain(handle: *const TheoSim, player: u8) -> u32 {
+    sim(handle)
+        .and_then(|s| s.session.world().player(PlayerId(player)))
+        .and_then(|p| p.domain)
+        .map_or(THEO_NO_DOMAIN, |d| d.0 as u32)
 }
 
 /// God `player`'s faith: what its powers cost. 0 for an unknown player.
@@ -718,6 +759,60 @@ pub extern "C" fn theo_sim_cmd_dream(
     }
 }
 
+/// God `player` chooses its creature domain (`theo_domain_info` lists
+/// them). Once per god, and free. The sim may refuse it.
+#[no_mangle]
+pub extern "C" fn theo_sim_cmd_choose_domain(handle: *mut TheoSim, player: u8, domain: u8) {
+    if let Some(s) = sim_mut(handle) {
+        s.session.submit(PlayerId(player), Command::ChooseDomain { domain });
+    }
+}
+
+/// Minor miracle for god `player`: a creature of its domain tries to lead
+/// person `person` (a villager id) to food at (x, y), within the domain's
+/// reach of them. Costs the domain's guide cost. The person may not follow.
+#[no_mangle]
+pub extern "C" fn theo_sim_cmd_guide(handle: *mut TheoSim, player: u8, person: u32, x: i32, y: i32) {
+    if let Some(s) = sim_mut(handle) {
+        s.session.submit(PlayerId(player), Command::Guide { person, x, y });
+    }
+}
+
+/// How many creature domains exist. Ids run from 0 to this, less one.
+#[no_mangle]
+pub extern "C" fn theo_domain_count() -> u32 {
+    DOMAINS.len() as u32
+}
+
+/// Writes domain `id` into `out`. Returns 1, or 0 (writing nothing) for an
+/// unknown id or a null `out`.
+#[no_mangle]
+pub extern "C" fn theo_domain_info(id: u32, out: *mut TheoDomain) -> u32 {
+    let Some(d) = DOMAINS.get(id as usize) else { return 0 };
+    if out.is_null() {
+        return 0;
+    }
+    let mut name = [0u8; 16];
+    let bytes = d.name.as_bytes();
+    let n = bytes.len().min(name.len() - 1);
+    name[..n].copy_from_slice(&bytes[..n]);
+    let info = TheoDomain {
+        name,
+        guide_cost: d.guide_cost,
+        reach: d.reach as u32,
+        lure: d.lure,
+        finds: match d.finds {
+            Finds::Berries => 0,
+            Finds::Shore => 1,
+            Finds::Grubs => 2,
+        },
+        symbols: d.symbols.iter().fold(0, |m, s| m | 1 << *s as u32),
+    };
+    // SAFETY: out is non-null and points to a TheoDomain the caller owns.
+    unsafe { out.write(info) };
+    1
+}
+
 /// People who believe in god `player`, wherever they live.
 #[no_mangle]
 pub extern "C" fn theo_sim_believers(handle: *const TheoSim, player: u8) -> u32 {
@@ -793,6 +888,8 @@ pub extern "C" fn theo_sim_last_rejection(handle: *const TheoSim, out: *mut Theo
             Command::Bless { .. } => 2,
             Command::Omen { .. } => 3,
             Command::Dream { .. } => 4,
+            Command::ChooseDomain { .. } => 5,
+            Command::Guide { .. } => 6,
         },
         _reserved: 0,
     };
@@ -858,7 +955,7 @@ mod tests {
     #[test]
     fn struct_layouts_match_the_csharp_side() {
         // TheomachyNative.cs relies on these exact sizes.
-        assert_eq!(std::mem::size_of::<TheoStats>(), 104);
+        assert_eq!(std::mem::size_of::<TheoStats>(), 112);
         assert_eq!(std::mem::size_of::<TheoVillager>(), 32);
         assert_eq!(std::mem::size_of::<TheoRejection>(), 16);
         assert_eq!(std::mem::size_of::<TheoRegion>(), 36);
@@ -866,6 +963,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<TheoPerson>(), 68);
         assert_eq!(std::mem::size_of::<TheoSettlement>(), 16);
         assert_eq!(std::mem::size_of::<TheoSpecies>(), 44);
+        assert_eq!(std::mem::size_of::<TheoDomain>(), 36);
     }
 
     #[test]
@@ -984,6 +1082,24 @@ mod tests {
         assert_eq!(&info.name[..7], b"Sauran\0");
         assert_eq!(theo_species_info(7, &mut info), 0);
         assert_eq!(theo_species_info(0, std::ptr::null_mut()), 0);
+
+        // Domains: listed, chosen once.
+        assert_eq!(theo_domain_count(), 5);
+        let mut dom = TheoDomain::default();
+        assert_eq!(theo_domain_info(0, &mut dom), 1);
+        assert_eq!(&dom.name[..6], b"Swarm\0");
+        assert_eq!(theo_domain_info(5, &mut dom), 0);
+        let d = theo_sim_create(3, 32, 32);
+        assert_eq!(theo_sim_domain(d, 0), THEO_NO_DOMAIN);
+        theo_sim_cmd_choose_domain(d, 0, 2);
+        theo_sim_step(d, 1);
+        assert_eq!(theo_sim_domain(d, 0), 2);
+        theo_sim_cmd_choose_domain(d, 0, 1);
+        theo_sim_step(d, 1);
+        assert_eq!(theo_sim_last_rejection(d, &mut rejection), 1);
+        assert_eq!(rejection.command, 5);
+        assert_eq!(theo_sim_domain(d, 0), 2);
+        theo_sim_destroy(d);
 
         let m = theo_sim_create_match(1, 32, 32, 50);
         theo_sim_get_stats(m, &mut stats);
