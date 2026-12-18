@@ -100,6 +100,10 @@ Reasoning in `docs/DESIGN.md`.
   every system must work with them in play.
 - **Original content.** Our own names and mechanics, nothing lifted from the
   novel or other games.
+- **Full 3D look, camera never feeds the sim.** From the 0.9 visual pass the
+  game is full 3D with a campaign camera: zoomed out, a strategic map of
+  markers (groups, notable people, settlements, species emblems); zoomed in,
+  the real place with people walking about. All Unity, drawn from sim state.
 
 ## Roadmap and versions
 
@@ -108,22 +112,31 @@ major.minor.micro (0.5.4): a minor version is one playable, tested step
 with a "done when", split into micro versions that each merge with CI green.
 Minors count past 9 (0.10 follows 0.9). The last micro of each minor is a
 check in the Unity editor by the owner. `docs/ROADMAP.md` has the full
-plan, each minor's micro table, future ideas and pillars.
+plan, the current and next minor's micro tables, future ideas and pillars;
+`docs/HISTORY.md` keeps the finished 0.2 to 0.5 tables (read only if needed).
 
 | Version | Scope |
 | --- | --- |
 | 0.1 to 0.5 | Done: starter, multiplayer foundations, islands and regions, tribes, tribe and person AI (personalities, faith, raids, dream omens) |
-| **0.6** | **Next:** species biology v1 and the seven starting species (no Humans) (`docs/SPECIES.md`), creature domains and the first-believer opening |
-| 0.7 | AI rival gods, gods-met panel, simple diplomacy |
+| **0.6** | **Now, only the 0.6.5 Unity check left:** species biology v1 and the seven starting species (no Humans) (`docs/SPECIES.md`), creature domains and the first-believer opening |
+| **0.7** | **Next** (micro sketch in ROADMAP, to agree): AI rival gods, gods-met panel, simple diplomacy |
 | 0.8 | World generation: continents, climate, ecosystems, disasters, the Old World |
-| 0.9 | Visual pass: terrain height, walking sprites, start of 2.5D |
+| 0.9 | Visual pass: start of full 3D, campaign camera (map of markers far, real 3D places close) |
 | 0.10 to 0.13 | City building, science and eras, communities and nations, war |
 | 0.14 to 0.16 | Versus loop, scale, release candidate, then 1.0 |
 
 ## Current state (update when a minor version finishes)
 
-- 0.5 is done (Dec 2026): `SIM_VERSION` 14, save format 14, ABI 6. Each
-  god has one tribe; two species exist (Human, Sauran).
+- 0.6.1 to 0.6.4 merged (PRs 20 to 23, Dec 18 2026): `SIM_VERSION` 18,
+  save format 18, ABI 9. Seven species (Gorathi, Sauran, Grivven, Varkathi,
+  Ursari, Aelvari, Mirethi; no Humans). Five creature domains with guides.
+  `GameSetup::opening` picks the classic start (one tribe per god) or the
+  domain start (tribes believe in no god; each god wins a first believer).
+  `Cargo.toml` `version` still reads 0.5.7; set it when 0.6 closes.
+- Next: the 0.6.5 Unity check, then agree the 0.7 micro split.
+- Ideas not yet scheduled (ROADMAP, Future ideas): Divine Quirks
+  (roguelite-style cards for believers' long experience, bonuses capped at
+  5%), species emblems, the Old World, visions shaping cities.
 - Work happens on a branch with a pull request; the owner reviews, checks
   Unity changes in the editor and merges. C# is not compiled in CI, so
   keep Unity changes small and say what to check.

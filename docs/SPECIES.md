@@ -323,7 +323,8 @@ change. Nothing below starts until this design is reviewed.
 | **0.5.2 (PR 15, before merge)** | Move personality leanings from species to tribe culture. Done in PR 15. |
 | **0.5.4** | Children take their parents' species; parents must share a species. |
 | **0.6.1** | Species biology v1 on the two existing species: grouped table, adult age, fertility, fixed-point metabolism, starve-at, fatigue, carry and per-house, move accumulator, sickness resistance, sight, gather rates. Pareto and fingerprint tests. `headless --species-trial`. Built (see notes below). |
-| **0.6.2** | The six new species as table rows (ids 2 to 7) with placeholder tints in Unity, coarse terrain affinity for picking land, `GameSetup` choice of species per seat, `theo_species_info` in the ABI. Balance pass in headless. |
+| **0.6.2** | The six new species as table rows (ids 2 to 7) with placeholder tints in Unity, coarse terrain affinity for picking land, `GameSetup` choice of species per seat, `theo_species_info` in the ABI. Balance pass in headless. Built. |
+| **0.9 on** | Species emblems on the far-zoom map and in the UI (fur tuft for beastkin, scale for lizard-kin), then 3D models per species as art arrives. Unity only. |
 | **0.8** | Climate, biomes, elevation and freshwater feed suitability; homelands from world gen; food kinds and diets; swimming, climbing and gliding movement costs. |
 | **0.10** | Shelter and building mitigation; housing types per body size. |
 | **0.11** | Technology mitigation: clothing, fire, irrigation, wells widen tolerance bands. |
@@ -361,7 +362,7 @@ Notes on 0.6.2 as built:
   pair between 82% and 117%. Bench 0.78 ms/tick mean.
 
 Decided (Dec 18): 0.6 is species and creature domains, and AI rival gods
-move to 0.7, so they are built and balanced with all eight species already
+move to 0.7, so they are built and balanced with all seven species already
 in play.
 
 ## Open questions
@@ -369,5 +370,5 @@ in play.
 - Hybrids between species: never, or a rare biological rule later?
 - Should a god's opening domain (0.6) favour any species, or stay species-
   blind? Species-blind fits the rule that species and gods are independent.
-- How many species in one match by default: all eight, or a subset chosen
+- How many species in one match by default: all seven, or a subset chosen
   per world so a small map isn't crowded with peoples?

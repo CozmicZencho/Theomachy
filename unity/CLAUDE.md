@@ -16,6 +16,9 @@
   **celestial** (`CelestialBackdrop.cs`: generated starfield, nebula, a
   world's rim below, gold on night blue); the in-game map and HUD are
   **history** (parchment, ink, manuscript). Follow it for new UI.
+- Future look (Dec 18 2026, from 0.9): full 3D with a campaign camera, a
+  strategic map of markers when zoomed out and real 3D places when zoomed
+  in (`docs/DESIGN.md`). Camera and zoom never feed the sim.
 
 ## How it runs
 
