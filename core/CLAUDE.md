@@ -29,8 +29,25 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
     rule.
   - `tribe.rs`: `TribeId`, `Tribe` (patron god, species, stockpile,
     housing, temperament, omen), `Settlement` (one per owned region, with a
-    hearth) and starting placement. Tribes decide for themselves; no command
+    hearth) and starting placement. New tribes appear when settlements
+    break away; tribes are never removed. Tribes decide for themselves; no command
     orders a tribe (the NPC-autonomy pillar in `docs/DESIGN.md`).
+  - `personality.rs`: `Personality` (eight integer `Trait`s, inborn
+    `nature`, `Quirk` bits), inheritance with tribe culture (`Culture`) and
+    mutation, learned quirks, and `Archetype` names read from trait mixes.
+  - `ai.rs`: the utility AI. Needs (fatigue, loneliness, urge to pray),
+    `Choice`s scored by `utility` from needs and traits, staggered
+    thinking, `Task` (why a person walks), and conversations (talkers
+    paired by region every `TALK_ROUND` ticks).
+  - `faith.rs`: per-person faith (`Villager::god`, `faith`), prayer and
+    miracles, swaying in conversation, conversion, gods paid by belief,
+    and settlements breaking away into a new or neighbouring tribe.
+  - `decisions.rs`: what a tribe decides as a whole: its `Mood` (read
+    from its people), festivals, raids (`Raid`, resolved in one step) and
+    how much food per person it banks (`Tribe::stores`).
+  - `dreams.rs`: dream omens: `Symbol`, `Meaning`, `Dream` (per tribe,
+    with its `Outcome`), who believes and who goes to check, and what a
+    true or false dream does. `Tribe::image` is how a tribe pictures its god.
   - `clock.rs`: turns wall time into ticks (pause and speed).
   - `rng.rs`: `Rng` (ChaCha8) and `hash2`, a stateless coordinate hash for generation.
   - `save.rs`: versioned saves of a `Session` (`THEO` magic, a `u16` format

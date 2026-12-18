@@ -14,7 +14,7 @@ cargo run --release -p theomachy-headless -- \
 ```
 
 Four gods (one human, three AI seats), each with a tribe, issue scripted
-blessings, creations and omens every 250 ticks, some of which the sim
+blessings, creations, omens and dreams every 250 ticks, some of which the sim
 refuses, over 8,000 ticks: long enough for houses, births, old-age deaths,
 berry regrowth and tribes settling new regions.
 

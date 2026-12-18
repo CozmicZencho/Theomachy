@@ -14,9 +14,14 @@
 //! [`World`] is pure game state. Pacing (pause and speed), the input queue and
 //! the replay log live in a [`Session`], which drives a world.
 
+pub mod ai;
 pub mod clock;
+pub mod decisions;
+pub mod dreams;
+pub mod faith;
 pub mod input;
 pub mod map;
+pub mod personality;
 pub mod player;
 pub mod region;
 pub mod replay;
@@ -26,9 +31,11 @@ pub mod session;
 pub mod species;
 pub mod tribe;
 
+pub use ai::{resource_need, utility, work_liking, Choice, Outlook, Task};
 pub use clock::Clock;
 pub use input::{Input, RejectReason, Rejection};
 pub use map::{Island, IslandId, Map, Resource, Terrain, Tile};
+pub use personality::{Archetype, Personality, Quirk, QuirkKind, Trait};
 pub use player::{GameSetup, PantheonId, Player, PlayerId, PlayerKind, PlayerSetup, MAX_PLAYERS};
 pub use region::{Region, RegionId};
 pub use replay::{Replay, ReplayError, ReplayReport};
@@ -46,7 +53,7 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 8;
+pub const SIM_VERSION: u32 = 14;
 
 use serde::{Deserialize, Serialize};
 
@@ -103,7 +110,6 @@ pub const START_FAITH: u32 = 100;
 pub const MAX_FAITH: u32 = 1_000;
 pub const FAITH_INTERVAL: u64 = 100;
 pub const FAITH_BASE: u32 = 1;
-pub const BELIEVERS_PER_FAITH: u32 = 5;
 pub const BLESS_FAITH_COST: u32 = 10;
 pub const SPAWN_FAITH_COST: u32 = 25;
 pub const OMEN_FAITH_COST: u32 = 15;
@@ -111,6 +117,17 @@ pub const OMEN_FAITH_COST: u32 = 15;
 pub const OMEN_TICKS: u64 = 3_000;
 /// Tiles a blessing reaches in each direction (a 5x5 square).
 pub const BLESS_RADIUS: i32 = 2;
+/// People within this many tiles of a blessing see it happen.
+pub const MIRACLE_SIGHT: i32 = 6;
+/// Hunger at which a person is scarred by famine (three quarters of the way
+/// to starving).
+pub const FAMINE_HUNGER: u16 = 450;
+/// A person who lived through sickness in their settlement takes it to
+/// heart with chance 1 in this.
+pub const PLAGUE_MARK_ODDS: u32 = 3;
+/// Parents must be at least this many percent of their species' shortest
+/// lifespan old (when the settlement has two such adults).
+pub const ADULT_AGE_PERCENT: u32 = 15;
 
 /// What a god wants to do. It reaches the world wrapped in an [`Input`] that
 /// says who sent it and for which tick; the world validates it first.
@@ -124,6 +141,11 @@ pub enum Command {
     /// this god. Each tribe heeds it or not, by its devotion; a heeding tribe
     /// tries to settle toward that region. It is a hint, never an order.
     Omen { x: i32, y: i32 },
+    /// A dream sent to one person (by villager id): a symbol (see
+    /// [`dreams::Symbol`]), a place, and a meaning ([`dreams::Meaning`]).
+    /// The person decides whether to believe it, and others whether to go
+    /// and see.
+    Dream { person: u32, x: i32, y: i32, symbol: u8, meaning: u8 },
 }
 
 /// What a villager is doing. Values are part of the C ABI.
@@ -134,6 +156,13 @@ pub enum Activity {
     Walking = 1,
     Gathering = 2,
     Returning = 3,
+    /// Resting at the hearth.
+    Resting = 4,
+    /// Praying at the hearth.
+    Praying = 5,
+    /// Talking with whoever is at the hearth (their own, or a neighbouring
+    /// tribe's when visiting).
+    Talking = 6,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -146,6 +175,8 @@ pub struct Villager {
     pub x: i32,
     pub y: i32,
     pub activity: Activity,
+    /// Why they are walking, or what they will do when they arrive.
+    pub task: Task,
     /// What this villager is out to fetch.
     pub job: Resource,
     pub carrying: Option<(Resource, u16)>,
@@ -156,6 +187,32 @@ pub struct Villager {
     pub hunger: u16,
     pub age: u32,
     pub lifespan: u32,
+    /// What this person is like: traits and quirks, inherited, rare and
+    /// learned. See [`personality`].
+    pub personality: Personality,
+    /// The ids of their two parents; 0 for founders and people a god made.
+    pub parents: [u32; 2],
+    /// Needs, 0..=[`ai::NEED_MAX`]: tiredness from work, the wish for
+    /// company, and the urge to pray. The utility AI reads them.
+    pub fatigue: u16,
+    pub loneliness: u16,
+    pub pray_urge: u16,
+    /// The god this person believes in: usually their tribe's patron, but
+    /// people can convert. See [`faith`].
+    pub god: PlayerId,
+    /// How strongly they believe, 0..=100.
+    pub faith: u8,
+}
+
+/// How a person came into the world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// One of a tribe's first people.
+    Founder,
+    /// Made by a god's own hand.
+    Godmade(PlayerId),
+    /// Born to these two people (indexes into `World::villagers`).
+    Child(usize, usize),
 }
 
 impl Villager {
@@ -203,6 +260,19 @@ pub struct Stats {
     pub houses: u32,
     /// Deaths from sickness in overcrowded regions.
     pub crowding_deaths: u32,
+    /// People who turned to another god.
+    pub conversions: u32,
+    /// Settlements that broke away to follow another god.
+    pub breakaways: u32,
+    /// Times a believer talked to someone of another god about their own.
+    pub foreign_talks: u32,
+    pub festivals: u32,
+    pub raids: u32,
+    /// Deaths in raids, on both sides.
+    pub raid_deaths: u32,
+    /// Dreams checked and found true, or false.
+    pub dreams_true: u32,
+    pub dreams_false: u32,
 }
 
 /// Head counts taken from the villager list: people per tribe and residents
@@ -291,6 +361,7 @@ impl World {
                 devotion: (MIN_START_DEVOTION + world.rng.below(DEVOTION_SPREAD + 1)) as u8,
             };
             let hearth = world.map.regions[region.0 as usize].center;
+            let culture = personality::roll_culture(&mut world.rng);
             world.tribes.push(Tribe {
                 id,
                 patron: PlayerId(i as u8),
@@ -299,14 +370,20 @@ impl World {
                 stockpile: Stockpile { food: 30, wood: 0, stone: 0 },
                 housing: START_HOUSING,
                 temperament,
+                culture,
                 omen: None,
+                stores: decisions::BASE_STORES,
+                last_festival: None,
+                last_raid: None,
+                dream: None,
+                image: None,
             });
             world.region_owner[region.0 as usize] = Some(id);
         }
         for t in 0..world.tribes.len() {
             let Some(capital) = world.tribes[t].capital().cloned() else { continue };
             for _ in 0..STARTING_VILLAGERS {
-                world.spawn_villager(TribeId(t as u32), capital.region, capital.hearth);
+                world.spawn_villager(TribeId(t as u32), capital.region, capital.hearth, Origin::Founder);
             }
         }
         for t in 0..world.tribes.len() {
@@ -392,27 +469,32 @@ impl World {
 
         let census = self.census();
         let mut alive = Vec::with_capacity(self.villagers.len());
+        let mut dead = Vec::new();
         for mut v in std::mem::take(&mut self.villagers) {
             if self.update_villager(&mut v, &census) {
                 alive.push(v);
             } else {
                 self.stats.deaths += 1;
+                dead.push(v.id);
             }
         }
         self.villagers = alive;
+        self.mourn(&mut dead);
 
+        if self.tick % ai::TALK_ROUND == 0 {
+            self.conversations();
+        }
         if self.tick % BERRY_REGROW_INTERVAL == 0 {
             self.regrow_berries();
         }
         if self.tick % GROWTH_INTERVAL == 0 {
             self.grow_tribes();
         }
-        if self.tick % TRIBE_THINK_INTERVAL == TRIBE_THINK_INTERVAL / 2 {
-            self.tribes_decide();
-        }
+        self.tribes_decide();
         if self.tick % FAITH_INTERVAL == 0 {
+            self.forget_dreams();
             let census = self.census();
-            self.gather_faith(&census);
+            self.tend_faith(&census);
         }
         self.tick += 1;
         rejections
@@ -437,7 +519,7 @@ impl World {
                     .filter(|&t| self.tribes[t.0 as usize].patron == input.player)
                     .ok_or(RejectReason::NotYourLand)?;
                 self.spend_faith(input.player, SPAWN_FAITH_COST)?;
-                self.spawn_villager(tribe, region, (x, y));
+                self.spawn_villager(tribe, region, (x, y), Origin::Godmade(input.player));
             }
             Command::Bless { x, y } => {
                 if !self.map.in_bounds(x, y) {
@@ -457,6 +539,19 @@ impl World {
                 for (tx, ty) in grass {
                     self.map.set_terrain(tx, ty, Terrain::Berries);
                 }
+                // Whoever sees it may never forget it (the devout surely,
+                // the doubting by half), and it moves their faith: up if it
+                // was their god, shaken if it was another's.
+                for i in 0..self.villagers.len() {
+                    let v = &mut self.villagers[i];
+                    if (v.x - x).abs() <= MIRACLE_SIGHT && (v.y - y).abs() <= MIRACLE_SIGHT {
+                        let odds = 50 + v.personality.get(Trait::Piety) / 2;
+                        if self.rng.chance(odds, 100) {
+                            v.personality.learn(Quirk::MiracleTouched);
+                        }
+                        self.witnessed(i, input.player);
+                    }
+                }
             }
             Command::Omen { x, y } => {
                 if !self.map.in_bounds(x, y) {
@@ -469,10 +564,49 @@ impl World {
                 }
                 self.spend_faith(god, OMEN_FAITH_COST)?;
                 let until = self.tick + OMEN_TICKS;
+                // Each tribe heeds by its devotion and by how strongly its
+                // people believe in this god (unbelievers count as 0).
+                let mut faith_sum = vec![0u32; self.tribes.len()];
+                let mut people = vec![0u32; self.tribes.len()];
+                for v in &self.villagers {
+                    people[v.tribe.0 as usize] += 1;
+                    if v.god == god {
+                        faith_sum[v.tribe.0 as usize] += v.faith as u32;
+                    }
+                }
                 for tribe in self.tribes.iter_mut().filter(|t| t.patron == god && !t.settlements.is_empty()) {
-                    let heeded = self.rng.chance(tribe.temperament.devotion as u32, 100);
+                    let t = tribe.id.0 as usize;
+                    let belief = faith_sum[t] / people[t].max(1);
+                    let odds = (tribe.temperament.devotion as u32 + belief) / 2;
+                    let heeded = self.rng.chance(odds, 100);
                     tribe.omen = Some(Omen { region, from: god, until, heeded });
                 }
+            }
+            Command::Dream { person, x, y, symbol, meaning } => {
+                if !self.map.in_bounds(x, y) {
+                    return Err(RejectReason::OutOfBounds);
+                }
+                let (Some(symbol), Some(meaning)) =
+                    (dreams::Symbol::from_u8(symbol), dreams::Meaning::from_u8(meaning))
+                else {
+                    return Err(RejectReason::UnknownDream);
+                };
+                if self.map.region_at(x, y).is_none() {
+                    return Err(RejectReason::NoLandNearby);
+                }
+                let dreamer =
+                    self.villagers.iter().position(|v| v.id == person).ok_or(RejectReason::NoSuchPerson)?;
+                self.spend_faith(input.player, dreams::DREAM_FAITH_COST)?;
+                let dream = dreams::Dream {
+                    from: input.player,
+                    dreamer: person,
+                    symbol,
+                    place: (x, y),
+                    meaning,
+                    tick: self.tick,
+                    outcome: dreams::Outcome::Pending,
+                };
+                self.send_dream(input.player, dreamer, dream);
             }
         }
         Ok(())
@@ -485,27 +619,49 @@ impl World {
         Ok(())
     }
 
-    /// Believers pray: every god gains [`FAITH_BASE`] plus one faith per
-    /// [`BELIEVERS_PER_FAITH`] people in the tribes that follow it, up to
-    /// [`MAX_FAITH`].
-    fn gather_faith(&mut self, census: &Census) {
-        for god in &mut self.players {
-            let believers: u32 = self
-                .tribes
-                .iter()
-                .filter(|t| t.patron == god.id)
-                .map(|t| census.tribe_people[t.id.0 as usize])
-                .sum();
-            god.faith = (god.faith + FAITH_BASE + believers / BELIEVERS_PER_FAITH).min(MAX_FAITH);
-        }
-    }
-
-    fn spawn_villager(&mut self, tribe: TribeId, home: RegionId, (x, y): (i32, i32)) {
+    pub(crate) fn spawn_villager(
+        &mut self,
+        tribe: TribeId,
+        home: RegionId,
+        (x, y): (i32, i32),
+        origin: Origin,
+    ) {
         let id = self.next_villager_id;
         self.next_villager_id += 1;
-        let species = self.tribes[tribe.0 as usize].species;
+        // A child is its parents' species; anyone else, the tribe's.
+        let species = match origin {
+            Origin::Child(a, _) => self.villagers[a].species,
+            _ => self.tribes[tribe.0 as usize].species,
+        };
         let traits = species.traits();
-        let lifespan = traits.min_lifespan + self.rng.below(traits.lifespan_spread);
+        let mut lifespan = traits.min_lifespan + self.rng.below(traits.lifespan_spread);
+        let patron = self.tribes[tribe.0 as usize].patron;
+        let culture = self.tribes[tribe.0 as usize].culture;
+        let (personality, parents, god, faith) = match origin {
+            Origin::Founder => {
+                let p = Personality::roll(&culture, &mut self.rng);
+                let faith = faith::starting_faith(p.get(Trait::Piety), self.rng.below(21));
+                (p, [0, 0], patron, faith)
+            }
+            Origin::Godmade(maker) => {
+                let mut p = Personality::roll(&culture, &mut self.rng);
+                p.learn(Quirk::Godmade);
+                (p, [0, 0], maker, 80)
+            }
+            Origin::Child(a, b) => {
+                let (pa, pb) = (&self.villagers[a], &self.villagers[b]);
+                let ids = [pa.id, pb.id];
+                // Children are raised in the faith of the more devout parent.
+                let god = if pa.faith >= pb.faith { pa.god } else { pb.god };
+                let raised = (pa.faith as u32 + pb.faith as u32) / 4;
+                let p = Personality::inherit(&pa.personality, &pb.personality, &culture, &mut self.rng);
+                let faith = faith::starting_faith(p.get(Trait::Piety), raised / 2);
+                (p, ids, god, faith)
+            }
+        };
+        if personality.has(Quirk::LongLived) {
+            lifespan += lifespan / 4;
+        }
         self.villagers.push(Villager {
             id,
             species,
@@ -514,6 +670,7 @@ impl World {
             x,
             y,
             activity: Activity::Idle,
+            task: Task::Gather,
             job: Resource::Food,
             carrying: None,
             path: Vec::new(),
@@ -522,6 +679,13 @@ impl World {
             hunger: self.rng.below(EAT_AT_HUNGER as u32) as u16,
             age: 0,
             lifespan,
+            personality,
+            parents,
+            fatigue: 0,
+            loneliness: 0,
+            pray_urge: 0,
+            god,
+            faith,
         });
         self.stats.births += 1;
     }
@@ -548,12 +712,17 @@ impl World {
             stockpile.food -= 1;
             v.hunger = 0;
         }
+        if v.hunger >= FAMINE_HUNGER {
+            v.personality.learn(Quirk::FamineScarred);
+        }
         if v.hunger >= STARVE_AT_HUNGER || v.age >= v.lifespan {
             return false;
         }
 
+        self.grow_needs(v);
         match v.activity {
-            Activity::Idle => self.choose_task(v, census),
+            Activity::Idle => self.think(v, census),
+            Activity::Resting | Activity::Praying | Activity::Talking => self.keep_busy(v),
             Activity::Walking | Activity::Returning => {
                 if v.move_cooldown > 0 {
                     v.move_cooldown -= 1;
@@ -570,7 +739,9 @@ impl World {
                 }
             }
             Activity::Gathering => {
-                if beat % CROWDED_WORK_BEAT >= crowding {
+                // The weary work every other beat.
+                let weary = v.fatigue >= ai::WEARY_AT && beat % 2 == 1;
+                if beat % CROWDED_WORK_BEAT >= crowding && !weary {
                     v.work_left = v.work_left.saturating_sub(1);
                 }
                 if v.work_left == 0 {
@@ -581,47 +752,13 @@ impl World {
         true
     }
 
-    fn choose_task(&mut self, v: &mut Villager, census: &Census) {
-        // Food first when the larder is thin. Otherwise a quarter of the
-        // villagers (by id) cut wood and a quarter quarry stone, until there is
-        // enough banked for a couple of houses; everyone else gathers food.
-        let s = self.tribes[v.tribe.0 as usize].stockpile;
-        let people = census.tribe_people[v.tribe.0 as usize];
-        let hungry_tribe = s.food < 10 + people * 4;
-        v.job = match v.id % 4 {
-            _ if hungry_tribe => Resource::Food,
-            2 if s.wood < HOUSE_WOOD_COST * 3 => Resource::Wood,
-            3 if s.stone < HOUSE_STONE_COST * 3 => Resource::Stone,
-            _ => Resource::Food,
-        };
-        let job = v.job;
-        let tribe = v.tribe;
-        // People keep off land another tribe holds; free land is anyone's.
-        let (map, owners) = (&self.map, &self.region_owner);
-        let ours = |x: i32, y: i32| {
-            map.region_at(x, y).map_or(true, |r| owners[r.0 as usize].map_or(true, |o| o == tribe))
-        };
-        let path = map
-            .find_path((v.x, v.y), |x, y, t| t.amount > 0 && t.terrain.resource() == Some(job) && ours(x, y))
-            .or_else(|| {
-                // Nothing of that kind left: take anything gatherable.
-                map.find_path((v.x, v.y), |x, y, t| {
-                    t.amount > 0 && t.terrain.resource().is_some() && ours(x, y)
-                })
-            });
-        if let Some(path) = path {
-            v.path = path;
-            v.activity = Activity::Walking;
-            v.move_cooldown = MOVE_TICKS;
-        }
-    }
-
     fn arrive(&mut self, v: &mut Villager) {
         match v.activity {
-            Activity::Walking => {
+            Activity::Walking if v.task == Task::Gather => {
                 v.activity = Activity::Gathering;
-                v.work_left = GATHER_TICKS;
+                v.work_left = gather_ticks(&v.personality);
             }
+            Activity::Walking => self.arrive_for(v),
             Activity::Returning => {
                 if let Some((resource, amount)) = v.carrying.take() {
                     self.tribes[v.tribe.0 as usize].stockpile.add(resource, amount as u32);
@@ -706,10 +843,53 @@ impl World {
             let reserve = population * 2;
             // It takes two: a tribe of one has no children.
             if population >= 2 && population < tribe.housing && tribe.stockpile.food >= cost + reserve {
-                tribe.stockpile.food -= cost;
-                self.spawn_villager(TribeId(t as u32), home.region, home.hearth);
+                let Some((a, b)) = self.choose_parents(TribeId(t as u32), home.region) else { continue };
+                self.tribes[t].stockpile.food -= cost;
+                self.spawn_villager(TribeId(t as u32), home.region, home.hearth, Origin::Child(a, b));
             }
         }
+    }
+
+    /// Two parents for a child born at `region`: adults living there if
+    /// there are two, else any two of the tribe, picked at random.
+    fn choose_parents(&mut self, tribe: TribeId, region: RegionId) -> Option<(usize, usize)> {
+        let adult = |v: &Villager| v.age >= v.species.traits().min_lifespan * ADULT_AGE_PERCENT / 100;
+        let mut pool: Vec<usize> = (0..self.villagers.len())
+            .filter(|&i| {
+                let v = &self.villagers[i];
+                v.tribe == tribe && v.home == region && adult(v)
+            })
+            .collect();
+        if pool.len() < 2 {
+            pool = (0..self.villagers.len()).filter(|&i| self.villagers[i].tribe == tribe).collect();
+        }
+        if pool.len() < 2 {
+            return None;
+        }
+        // Only two people of the same species have a child together.
+        let a = pool[self.rng.below(pool.len() as u32) as usize];
+        let species = self.villagers[a].species;
+        let mates: Vec<usize> =
+            pool.into_iter().filter(|&i| i != a && self.villagers[i].species == species).collect();
+        if mates.is_empty() {
+            return None;
+        }
+        let b = mates[self.rng.below(mates.len() as u32) as usize];
+        Some((a, b))
+    }
+
+    /// Children of the people who died (ids in `dead`) mourn them.
+    fn mourn(&mut self, dead: &mut Vec<u32>) {
+        if dead.is_empty() {
+            return;
+        }
+        dead.sort_unstable();
+        for v in &mut self.villagers {
+            if v.parents.iter().any(|p| *p != 0 && dead.binary_search(p).is_ok()) {
+                v.personality.learn(Quirk::Bereaved);
+            }
+        }
+        dead.clear();
     }
 
     /// Sickness spreads where people are packed: each person living in a
@@ -720,16 +900,31 @@ impl World {
         if census.crowding.iter().all(|&c| c == 0) {
             return;
         }
-        let mut dead = 0;
+        let mut dead = Vec::new();
+        let mut struck = vec![false; census.crowding.len()];
         let rng = &mut self.rng;
         self.villagers.retain(|v| {
             let level = census.crowding.get(v.home.0 as usize).copied().unwrap_or(0) as u32;
             let sick = level > 0 && rng.chance(level, SICKNESS_ODDS);
-            dead += sick as u32;
+            if sick {
+                dead.push(v.id);
+                struck[v.home.0 as usize] = true;
+            }
             !sick
         });
-        self.stats.deaths += dead;
-        self.stats.crowding_deaths += dead;
+        if dead.is_empty() {
+            return;
+        }
+        // Those who saw their neighbours die of it may take it to heart.
+        for v in &mut self.villagers {
+            if struck[v.home.0 as usize] && self.rng.chance(1, PLAGUE_MARK_ODDS) {
+                v.personality.learn(Quirk::PlagueSurvivor);
+            }
+        }
+        let n = dead.len() as u32;
+        self.stats.deaths += n;
+        self.stats.crowding_deaths += n;
+        self.mourn(&mut dead);
     }
 
     /// The tribe's settlement with the fewest residents per land tile; the
@@ -796,6 +991,19 @@ impl World {
             h.u32(v.hunger as u32);
             h.u32(v.age);
             h.u32(v.lifespan);
+            for (t, n) in v.personality.traits.into_iter().zip(v.personality.nature) {
+                h.u32(t as u32);
+                h.u32(n as u32);
+            }
+            h.u32(v.personality.quirks);
+            h.u32(v.parents[0]);
+            h.u32(v.parents[1]);
+            h.u32(v.task as u32);
+            h.u32(v.fatigue as u32);
+            h.u32(v.loneliness as u32);
+            h.u32(v.pray_urge as u32);
+            h.u32(v.god.0 as u32);
+            h.u32(v.faith as u32);
         }
         h.u32(self.tribes.len() as u32);
         for tribe in &self.tribes {
@@ -815,6 +1023,10 @@ impl World {
             h.u32(tribe.housing);
             h.u32(tribe.temperament.boldness as u32);
             h.u32(tribe.temperament.devotion as u32);
+            for l in tribe.culture {
+                h.u32(l.mean as u32);
+                h.u32(l.spread as u32);
+            }
             match tribe.omen {
                 None => h.u32(0),
                 Some(o) => {
@@ -824,13 +1036,62 @@ impl World {
                     h.u64(o.until);
                 }
             }
+            h.u32(tribe.stores);
+            h.u32(tribe.image.map_or(0, |s| s as u32 + 1));
+            match tribe.dream {
+                None => h.u32(0),
+                Some(d) => {
+                    h.u32(1 + d.outcome as u32);
+                    h.u32(d.from.0 as u32);
+                    h.u32(d.dreamer);
+                    h.u32(d.symbol as u32);
+                    h.u32(d.place.0 as u32);
+                    h.u32(d.place.1 as u32);
+                    h.u32(d.meaning as u32);
+                    h.u64(d.tick);
+                }
+            }
+            h.u64(tribe.last_festival.unwrap_or(u64::MAX));
+            match tribe.last_raid {
+                None => h.u32(0),
+                Some(r) => {
+                    h.u32(1 + r.won as u32);
+                    h.u32(r.target.0);
+                    h.u32(r.region.0);
+                    h.u64(r.tick);
+                    h.u32(r.raiders);
+                    h.u32(r.defenders);
+                    h.u32(r.loot);
+                    h.u32(r.raiders_lost);
+                    h.u32(r.defenders_lost);
+                }
+            }
         }
         h.u32(self.stats.births);
         h.u32(self.stats.deaths);
         h.u32(self.stats.houses);
         h.u32(self.stats.crowding_deaths);
+        h.u32(self.stats.conversions);
+        h.u32(self.stats.breakaways);
+        h.u32(self.stats.foreign_talks);
+        h.u32(self.stats.festivals);
+        h.u32(self.stats.raids);
+        h.u32(self.stats.raid_deaths);
+        h.u32(self.stats.dreams_true);
+        h.u32(self.stats.dreams_false);
         h.0
     }
+}
+
+/// How long a person works a tile: [`GATHER_TICKS`] for a person of
+/// middling diligence (50), from half that for the most diligent to half
+/// again for the laziest, and a third less for the tireless.
+pub fn gather_ticks(p: &Personality) -> u16 {
+    let mut ticks = GATHER_TICKS as u32 * (150 - p.get(Trait::Diligence)) / 100;
+    if p.has(Quirk::Tireless) {
+        ticks = ticks * 2 / 3;
+    }
+    ticks.max(1) as u16
 }
 
 /// What the tribe's next house costs in (wood, stone), if it can afford
@@ -1141,9 +1402,9 @@ mod tests {
         let (hx, hy) = w.tribes[0].capital().unwrap().hearth;
         assert_eq!(w.players[0].faith, START_FAITH);
         assert!(w.step(&[input(&w, P0, 0, Command::SpawnVillager { x: hx, y: hy })]).is_empty());
-        // Tick 0 also brought in the first prayers.
-        let after_spawn =
-            START_FAITH - SPAWN_FAITH_COST + FAITH_BASE + (STARTING_VILLAGERS + 1) / BELIEVERS_PER_FAITH;
+        // Tick 0 also paid the god by its believers' faith.
+        let belief: u32 = w.villagers.iter().filter(|v| v.god == P0).map(|v| v.faith as u32).sum();
+        let after_spawn = START_FAITH - SPAWN_FAITH_COST + FAITH_BASE + belief / faith::FAITH_PER_POINT;
         assert_eq!(w.players[0].faith, after_spawn);
 
         // Too little faith: refused, nothing spent, nothing changed.
@@ -1175,9 +1436,9 @@ mod tests {
         let mut w = World::new(12, 64, 64);
         let capital = w.tribes[0].capital().unwrap().clone();
         let land = w.map.regions[capital.region.0 as usize].land_tiles;
-        // Three times what humans tolerate, all at one hearth.
-        for _ in 0..land * 60 / 100 {
-            w.spawn_villager(TribeId(0), capital.region, capital.hearth);
+        // Six times what humans tolerate, all at one hearth.
+        for _ in 0..land * 120 / 100 {
+            w.spawn_villager(TribeId(0), capital.region, capital.hearth, Origin::Founder);
         }
         w.tribes[0].stockpile.food = 100_000;
         assert_eq!(w.census().crowding[capital.region.0 as usize], 3);
@@ -1198,7 +1459,7 @@ mod tests {
         let capital = calm.tribes[0].capital().unwrap().clone();
         let land = packed.map.regions[capital.region.0 as usize].land_tiles;
         for _ in 0..land * 60 / 100 {
-            packed.spawn_villager(TribeId(0), capital.region, capital.hearth);
+            packed.spawn_villager(TribeId(0), capital.region, capital.hearth, Origin::Founder);
         }
         // Compare the same five founders, with no food to eat.
         for w in [&mut calm, &mut packed] {
@@ -1211,12 +1472,100 @@ mod tests {
                 assert!(b >= a);
             }
         }
-        run(&mut calm, 60);
-        run(&mut packed, 60);
+        // Keep the larder bare, so nobody eats what others bring home.
+        for _ in 0..60 {
+            for w in [&mut calm, &mut packed] {
+                w.tribes[0].stockpile.food = 0;
+                w.step(&[]);
+            }
+        }
         let total = |w: &World| -> u32 {
             w.villagers.iter().filter(|v| v.id <= STARTING_VILLAGERS).map(|v| v.hunger as u32).sum()
         };
         assert!(total(&packed) > total(&calm));
+    }
+
+    #[test]
+    fn people_are_born_of_parents_and_marked_by_life() {
+        let mut w = World::from_setup(&GameSetup::with_ai_gods(7, 96, 96, 1));
+        assert!(w.villagers.iter().all(|v| v.parents == [0, 0]), "founders have no parents");
+        run(&mut w, 8_000);
+        let children: Vec<&Villager> = w.villagers.iter().filter(|v| v.parents != [0, 0]).collect();
+        assert!(!children.is_empty(), "nobody was born");
+        for c in &children {
+            assert_ne!(c.parents[0], c.parents[1], "a child of one parent");
+            assert!(c.parents.iter().all(|&p| p < c.id), "parents are older than the child");
+        }
+        // Settlers learned to wander.
+        assert!(w.villagers.iter().any(|v| v.personality.has(Quirk::Wanderer)));
+        // Not everyone is the same.
+        let mut kinds: Vec<Archetype> = w.villagers.iter().map(|v| v.personality.archetype()).collect();
+        kinds.sort_by_key(|a| *a as u8);
+        kinds.dedup();
+        assert!(kinds.len() >= 4, "only {} kinds of people", kinds.len());
+    }
+
+    #[test]
+    fn miracles_and_divine_creation_leave_marks() {
+        let mut w = World::new(3, 64, 64);
+        let (hx, hy) = w.tribes[0].capital().unwrap().hearth;
+        w.map.set_terrain(hx + 1, hy, Terrain::Grass);
+        assert!(w.villagers.iter().all(|v| !v.personality.has(Quirk::MiracleTouched)));
+        let rejected = w.step(&[
+            input(&w, P0, 0, Command::Bless { x: hx, y: hy }),
+            input(&w, P0, 1, Command::SpawnVillager { x: hx, y: hy }),
+        ]);
+        assert!(rejected.is_empty());
+        assert!(w.villagers.iter().any(|v| v.personality.has(Quirk::MiracleTouched)), "nobody saw it");
+        let made: Vec<&Villager> = w.villagers.iter().filter(|v| v.personality.has(Quirk::Godmade)).collect();
+        assert_eq!(made.len(), 1, "one person made by the god");
+        assert_eq!(made[0].parents, [0, 0]);
+    }
+
+    #[test]
+    fn devout_and_sociable_people_live_differently() {
+        // Each world run twice: once with everyone devout and reserved,
+        // once with everyone doubting and talkative. Several worlds, since
+        // how much time a tribe has to spare depends on its culture.
+        let set = |w: &mut World, piety: u8, soc: u8| {
+            for v in &mut w.villagers {
+                v.personality.traits[Trait::Piety as usize] = piety;
+                v.personality.traits[Trait::Sociability as usize] = soc;
+            }
+        };
+        let (mut prayers, mut talks) = ([0u32; 2], [0u32; 2]);
+        for seed in [12345, 2, 3] {
+            let base = World::new(seed, 64, 64);
+            let mut devout = base.clone();
+            let mut chatty = base;
+            set(&mut devout, 100, 0);
+            set(&mut chatty, 0, 100);
+            for _ in 0..3_000 {
+                for (i, w) in [&mut devout, &mut chatty].into_iter().enumerate() {
+                    w.step(&[]);
+                    // Newborns take after these parents' nature, not the
+                    // override, so keep only the founders in the count.
+                    for v in w.villagers.iter().filter(|v| v.id <= STARTING_VILLAGERS) {
+                        prayers[i] += (v.activity == Activity::Praying) as u32;
+                        talks[i] += (v.activity == Activity::Talking) as u32;
+                    }
+                }
+            }
+        }
+        assert!(prayers[0] > prayers[1] * 3 + 10, "prayers {prayers:?}");
+        assert!(talks[1] > talks[0] * 3 + 10, "talks {talks:?}");
+    }
+
+    #[test]
+    fn diligent_people_work_faster() {
+        let mut lazy = Personality { traits: [50; 8], ..Default::default() };
+        lazy.traits[Trait::Diligence as usize] = 0;
+        let mut keen = lazy;
+        keen.traits[Trait::Diligence as usize] = 100;
+        assert_eq!(gather_ticks(&Personality { traits: [50; 8], ..Default::default() }), GATHER_TICKS);
+        assert!(gather_ticks(&keen) < GATHER_TICKS && GATHER_TICKS < gather_ticks(&lazy));
+        keen.quirks = Quirk::Tireless.bit();
+        assert!(gather_ticks(&keen) < GATHER_TICKS / 2);
     }
 
     #[test]

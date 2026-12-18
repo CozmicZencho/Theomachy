@@ -17,11 +17,12 @@
 // Each one null-checks its pointers and documents what it expects instead.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
+use theomachy_sim::dreams::Outcome;
 use theomachy_sim::{Command, GameSetup, PlayerId, RegionId, Session, TribeId, SIM_VERSION};
 
 /// Bumped whenever a signature or struct layout here changes. The C# side
 /// checks it at startup so a stale plugin binary fails with a clear message.
-pub const THEO_ABI_VERSION: u32 = 5;
+pub const THEO_ABI_VERSION: u32 = 6;
 
 pub struct TheoSim {
     session: Session,
@@ -56,6 +57,18 @@ pub struct TheoStats {
     pub tribe_count: u32,
     /// Deaths from sickness in overcrowded regions since the game began.
     pub crowding_deaths: u32,
+    /// Since the game began: people who turned to another god, settlements
+    /// that broke away, festivals, raids, deaths in raids, and dreams found
+    /// true or false.
+    pub conversions: u32,
+    pub breakaways: u32,
+    pub festivals: u32,
+    pub raids: u32,
+    pub raid_deaths: u32,
+    pub dreams_true: u32,
+    pub dreams_false: u32,
+    /// People who believe in the local god (player 0), wherever they live.
+    pub local_believers: u32,
     pub speed: u8,
     pub paused: u8,
     pub _reserved: [u8; 6],
@@ -70,9 +83,10 @@ pub struct TheoRejection {
     pub seq: u32,
     pub player: u8,
     /// 1 unknown player, 2 off the map, 3 not your land, 4 no land nearby,
-    /// 5 nothing to bless, 6 too late, 7 no followers, 8 not enough faith.
+    /// 5 nothing to bless, 6 too late, 7 no followers, 8 not enough faith,
+    /// 9 no such person, 10 no such dream.
     pub reason: u8,
-    /// 1 spawn villager, 2 bless, 3 omen.
+    /// 1 spawn villager, 2 bless, 3 omen, 4 dream.
     pub command: u8,
     pub _reserved: u8,
 }
@@ -88,16 +102,62 @@ pub struct TheoVillager {
     pub next_y: i32,
     /// Progress from (x, y) to (next_x, next_y), 0..=1000, in whole ticks.
     pub step_permille: u32,
-    /// 0 idle, 1 walking, 2 gathering, 3 returning.
+    /// 0 idle, 1 walking, 2 gathering, 3 returning, 4 resting, 5 praying,
+    /// 6 talking.
     pub activity: u8,
     /// 0 nothing, 1 food, 2 wood, 3 stone.
     pub carrying: u8,
     /// Species id (0 human, 1 sauran). Pick a model by it; use a
     /// placeholder if none.
     pub species: u8,
-    pub _reserved: u8,
+    /// Why they are walking or what they are doing: 0 gathering, 1 resting,
+    /// 2 praying, 3 talking, 4 visiting, 5 exploring, 6 checking a dream.
+    pub task: u8,
     /// The tribe this villager belongs to.
     pub tribe: u32,
+}
+
+/// Everything about one person, for the person card. `theo_sim_person`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TheoPerson {
+    pub id: u32,
+    pub tribe: u32,
+    /// The god they believe in (not always their tribe's).
+    pub god: u8,
+    /// How strongly, 0..=100.
+    pub faith: u8,
+    pub species: u8,
+    /// The named character their traits read as: 0 ordinary, 1 traitorous,
+    /// 2 opportunist, 3 zealot, 4 firebrand, 5 mystic, 6 gossip, 7 loner,
+    /// 8 toiler, 9 timid, 10 steadfast, 11 seeker, 12 skeptic.
+    pub archetype: u8,
+    /// Current traits, 0..=100: loyalty, ambition, piety, sociability,
+    /// boldness, diligence, curiosity, temper.
+    pub traits: [u8; 8],
+    /// The traits they were born with (what their children inherit).
+    pub nature: [u8; 8],
+    /// One bit per quirk: 0 tireless, 1 long-lived, 2 silver-tongued,
+    /// 3 iron-willed, 4 visionary, 5 godmade, 6 famine-scarred,
+    /// 7 miracle-touched, 8 plague survivor, 9 bereaved, 10 wanderer,
+    /// 11 convert, 12 veteran, 13 raided, 14 dream witness.
+    pub quirks: u32,
+    pub age: u32,
+    pub lifespan: u32,
+    /// Parent ids, 0 for none (founders and people a god made).
+    pub parents: [u32; 2],
+    /// Needs: hunger (eats at 150, starves at 600) and, 0..=1000, fatigue,
+    /// loneliness and the urge to pray.
+    pub hunger: u16,
+    pub fatigue: u16,
+    pub loneliness: u16,
+    pub pray_urge: u16,
+    /// As in `TheoVillager`.
+    pub activity: u8,
+    pub task: u8,
+    pub _reserved: [u8; 2],
+    pub x: i32,
+    pub y: i32,
 }
 
 /// One region (province). Regions are fixed when the map is generated;
@@ -148,6 +208,31 @@ pub struct TheoTribe {
     pub _reserved: u8,
     /// The region the omen points at, or `THEO_NO_REGION`.
     pub omen_region: u32,
+    /// Mean faith of its people in its patron (unbelievers count 0), and
+    /// the percent of them who still follow the patron.
+    pub mean_faith: u8,
+    pub loyal_percent: u8,
+    /// How it pictures its god: 0 not yet, else dream symbol + 1 (1 wolf,
+    /// 2 heron, 3 serpent, 4 stag, 5 owl, 6 bear, 7 salmon, 8 beetle).
+    pub image: u8,
+    /// Its latest dream: 0 none, 1 being checked, 2 true, 3 false,
+    /// 4 never checked.
+    pub dream: u8,
+    pub dream_symbol: u8,
+    /// 0 food, 1 settle, 2 danger.
+    pub dream_meaning: u8,
+    /// Its latest raid: 0 none, 1 won, 2 lost.
+    pub raid: u8,
+    /// Food per person it wants banked.
+    pub stores: u8,
+    /// The tribe it last raided, or `THEO_NO_TRIBE`.
+    pub raid_target: u32,
+    pub raid_tick: u32,
+    pub raid_loot: u32,
+    pub raid_raiders: u16,
+    pub raid_defenders: u16,
+    pub raid_raiders_lost: u16,
+    pub raid_defenders_lost: u16,
 }
 
 /// One settlement: a tribe's hearth in a region it owns.
@@ -263,6 +348,14 @@ pub extern "C" fn theo_sim_get_stats(handle: *const TheoSim, out: *mut TheoStats
         player_count: w.players.len() as u32,
         tribe_count: w.tribes.len() as u32,
         crowding_deaths: w.stats.crowding_deaths,
+        conversions: w.stats.conversions,
+        breakaways: w.stats.breakaways,
+        festivals: w.stats.festivals,
+        raids: w.stats.raids,
+        raid_deaths: w.stats.raid_deaths,
+        dreams_true: w.stats.dreams_true,
+        dreams_false: w.stats.dreams_false,
+        local_believers: w.villagers.iter().filter(|v| v.god == PlayerId(0)).count() as u32,
         speed: clock.speed(),
         paused: clock.paused() as u8,
         _reserved: [0; 6],
@@ -404,8 +497,19 @@ pub extern "C" fn theo_sim_copy_tribes(handle: *const TheoSim, out: *mut TheoTri
     let n = world.tribes.len().min(capacity as usize);
     // SAFETY: out is non-null with room for `capacity` >= n structs.
     let dst = unsafe { std::slice::from_raw_parts_mut(out, n) };
+    let mut faith = vec![(0u32, 0u32, 0u32); world.tribes.len()];
+    for v in &world.villagers {
+        let f = &mut faith[v.tribe.0 as usize];
+        f.0 += 1;
+        if v.god == world.tribes[v.tribe.0 as usize].patron {
+            f.1 += 1;
+            f.2 += v.faith as u32;
+        }
+    }
     for (d, t) in dst.iter_mut().zip(&world.tribes) {
         let capital = t.capital().map_or((0, 0), |c| c.hearth);
+        let (people, loyal, belief) = faith[t.id.0 as usize];
+        let raid = t.last_raid;
         *d = TheoTribe {
             id: t.id.0,
             patron: t.patron.0 as u32,
@@ -423,6 +527,26 @@ pub extern "C" fn theo_sim_copy_tribes(handle: *const TheoSim, out: *mut TheoTri
             omen: t.omen.map_or(0, |o| if o.heeded { 1 } else { 2 }),
             _reserved: 0,
             omen_region: t.omen.map_or(THEO_NO_REGION, |o| o.region.0),
+            mean_faith: (belief / people.max(1)) as u8,
+            loyal_percent: (loyal * 100 / people.max(1)) as u8,
+            image: t.image.map_or(0, |s| s as u8 + 1),
+            dream: t.dream.map_or(0, |d| match d.outcome {
+                Outcome::Pending => 1,
+                Outcome::True => 2,
+                Outcome::False => 3,
+                Outcome::Unchecked => 4,
+            }),
+            dream_symbol: t.dream.map_or(0, |d| d.symbol as u8),
+            dream_meaning: t.dream.map_or(0, |d| d.meaning as u8),
+            raid: raid.map_or(0, |r| if r.won { 1 } else { 2 }),
+            stores: t.stores.min(255) as u8,
+            raid_target: raid.map_or(THEO_NO_TRIBE, |r| r.target.0),
+            raid_tick: raid.map_or(0, |r| r.tick.min(u32::MAX as u64) as u32),
+            raid_loot: raid.map_or(0, |r| r.loot),
+            raid_raiders: raid.map_or(0, |r| r.raiders.min(u16::MAX as u32) as u16),
+            raid_defenders: raid.map_or(0, |r| r.defenders.min(u16::MAX as u32) as u16),
+            raid_raiders_lost: raid.map_or(0, |r| r.raiders_lost.min(u16::MAX as u32) as u16),
+            raid_defenders_lost: raid.map_or(0, |r| r.defenders_lost.min(u16::MAX as u32) as u16),
         };
     }
     n as u32
@@ -484,7 +608,7 @@ pub extern "C" fn theo_sim_copy_villagers(
             activity: v.activity as u8,
             carrying: v.carrying.map_or(0, |(r, _)| r as u8 + 1),
             species: v.species.0,
-            _reserved: 0,
+            task: v.task as u8,
             tribe: v.tribe.0,
         };
     }
@@ -520,6 +644,84 @@ pub extern "C" fn theo_sim_cmd_omen(handle: *mut TheoSim, player: u8, x: i32, y:
     }
 }
 
+/// Divine power for god `player`: a dream sent to person `person` (a
+/// villager id): `symbol` 0..=7 (wolf, heron, serpent, stag, owl, bear,
+/// salmon, beetle), a place (x, y) and `meaning` 0 food, 1 settle, 2 danger.
+/// Costs 20 faith. The person may not believe it; if they do, some go to see
+/// whether it is true. The sim may refuse it; see `theo_sim_last_rejection`.
+#[no_mangle]
+pub extern "C" fn theo_sim_cmd_dream(
+    handle: *mut TheoSim,
+    player: u8,
+    person: u32,
+    x: i32,
+    y: i32,
+    symbol: u8,
+    meaning: u8,
+) {
+    if let Some(s) = sim_mut(handle) {
+        s.session.submit(PlayerId(player), Command::Dream { person, x, y, symbol, meaning });
+    }
+}
+
+/// People who believe in god `player`, wherever they live.
+#[no_mangle]
+pub extern "C" fn theo_sim_believers(handle: *const TheoSim, player: u8) -> u32 {
+    sim(handle).map_or(0, |s| {
+        s.session.world().villagers.iter().filter(|v| v.god == PlayerId(player)).count() as u32
+    })
+}
+
+/// The id of the person nearest tile (x, y) within `radius` tiles (in both
+/// directions), or 0 if nobody is there. For clicking on people.
+#[no_mangle]
+pub extern "C" fn theo_sim_person_near(handle: *const TheoSim, x: i32, y: i32, radius: i32) -> u32 {
+    let Some(s) = sim(handle) else { return 0 };
+    let r = radius.clamp(0, 64);
+    s.session
+        .world()
+        .villagers
+        .iter()
+        .filter(|v| (v.x - x).abs() <= r && (v.y - y).abs() <= r)
+        .min_by_key(|v| ((v.x - x).abs() + (v.y - y).abs(), v.id))
+        .map_or(0, |v| v.id)
+}
+
+/// Writes everything about person `id` to `out`. Returns 1 if they are
+/// alive, 0 if not (or on a null pointer).
+#[no_mangle]
+pub extern "C" fn theo_sim_person(handle: *const TheoSim, id: u32, out: *mut TheoPerson) -> u8 {
+    let (Some(s), false) = (sim(handle), out.is_null()) else { return 0 };
+    let Some(v) = s.session.world().villagers.iter().find(|v| v.id == id) else { return 0 };
+    let p = &v.personality;
+    let person = TheoPerson {
+        id: v.id,
+        tribe: v.tribe.0,
+        god: v.god.0,
+        faith: v.faith,
+        species: v.species.0,
+        archetype: p.archetype() as u8,
+        traits: p.traits,
+        nature: p.nature,
+        quirks: p.quirks,
+        age: v.age,
+        lifespan: v.lifespan,
+        parents: v.parents,
+        hunger: v.hunger,
+        fatigue: v.fatigue,
+        loneliness: v.loneliness,
+        pray_urge: v.pray_urge,
+        activity: v.activity as u8,
+        task: v.task as u8,
+        _reserved: [0; 2],
+        x: v.x,
+        y: v.y,
+    };
+    // SAFETY: out is non-null and points to a caller-owned TheoPerson.
+    unsafe { out.write(person) };
+    1
+}
+
 /// Writes the most recently refused command to `out`. Returns 1 if there is
 /// one, 0 if nothing has been refused yet. `TheoStats.rejected_commands`
 /// tells you when a new one arrives.
@@ -536,6 +738,7 @@ pub extern "C" fn theo_sim_last_rejection(handle: *const TheoSim, out: *mut Theo
             Command::SpawnVillager { .. } => 1,
             Command::Bless { .. } => 2,
             Command::Omen { .. } => 3,
+            Command::Dream { .. } => 4,
         },
         _reserved: 0,
     };
@@ -601,11 +804,12 @@ mod tests {
     #[test]
     fn struct_layouts_match_the_csharp_side() {
         // TheomachyNative.cs relies on these exact sizes.
-        assert_eq!(std::mem::size_of::<TheoStats>(), 72);
+        assert_eq!(std::mem::size_of::<TheoStats>(), 104);
         assert_eq!(std::mem::size_of::<TheoVillager>(), 32);
         assert_eq!(std::mem::size_of::<TheoRejection>(), 16);
         assert_eq!(std::mem::size_of::<TheoRegion>(), 36);
-        assert_eq!(std::mem::size_of::<TheoTribe>(), 52);
+        assert_eq!(std::mem::size_of::<TheoTribe>(), 80);
+        assert_eq!(std::mem::size_of::<TheoPerson>(), 68);
         assert_eq!(std::mem::size_of::<TheoSettlement>(), 16);
     }
 
@@ -630,6 +834,10 @@ mod tests {
         theo_sim_cmd_omen(null, 0, 0, 0);
         assert_eq!(theo_sim_known_gods(null, 0), 0);
         assert_eq!(theo_sim_faith(null, 0), 0);
+        assert_eq!(theo_sim_believers(null, 0), 0);
+        assert_eq!(theo_sim_person_near(null, 0, 0, 1), 0);
+        assert_eq!(theo_sim_person(null, 1, ptr::null_mut()), 0);
+        theo_sim_cmd_dream(null, 0, 1, 0, 0, 0, 0);
         theo_sim_destroy(null);
     }
 
@@ -749,6 +957,26 @@ mod tests {
         assert_eq!(theo_sim_known_gods(m, 0), 0, "the two tribes start far apart");
         assert_eq!(theo_sim_known_gods(m, 9), 0);
         assert!(theo_sim_faith(m, 0) > 0);
+        assert_eq!(theo_sim_believers(m, 0), tribes[0].population);
+
+        // Click a person at the capital and read their card.
+        let id = theo_sim_person_near(m, tribes[0].capital_x, tribes[0].capital_y, 3);
+        assert_ne!(id, 0);
+        let mut person = TheoPerson::default();
+        assert_eq!(theo_sim_person(m, id, &mut person), 1);
+        assert_eq!(person.id, id);
+        assert!(person.traits.iter().all(|&t| t <= 100));
+        assert_eq!(theo_sim_person(m, 0, &mut person), 0);
+
+        // A dream to them about their own hearth is accepted; one with an
+        // unknown symbol is refused.
+        theo_sim_cmd_dream(m, 0, id, tribes[0].capital_x, tribes[0].capital_y, 1, 0);
+        theo_sim_step(m, 1);
+        assert_eq!(theo_sim_last_rejection(m, &mut rejection), 0);
+        theo_sim_cmd_dream(m, 0, id, tribes[0].capital_x, tribes[0].capital_y, 42, 0);
+        theo_sim_step(m, 1);
+        assert_eq!(theo_sim_last_rejection(m, &mut rejection), 1);
+        assert_eq!((rejection.reason, rejection.command), (10, 4));
         theo_sim_destroy(m);
     }
 }

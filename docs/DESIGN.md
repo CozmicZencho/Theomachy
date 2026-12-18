@@ -45,6 +45,92 @@ and a god's only lever is an omen the tribe may heed or ignore.
 
 ## The ideas
 
+### Personalities — built in 0.5.2 (Cozmic, Dec 18)
+
+Every person is someone. Eight integer traits, 0 to 100: loyalty, ambition,
+piety, sociability, boldness, diligence, curiosity and temper. They come
+from three places:
+
+- **Inherited.** A child's inborn *nature* is the mean of its parents',
+  pulled a fifth of the way toward its tribe's culture, plus a mutation
+  large enough that siblings differ. Only nature passes on, never scars, so
+  a famine marks one generation and not every generation after it.
+- **Culture-leaning, overlapping.** Each tribe has a culture, a mean and
+  spread per trait (`Tribe::culture`), rolled at founding around 50 (up to
+  15 either way). Founders and god-made people are rolled around it, and
+  children are pulled toward it. A settlement that breaks away takes its
+  parent's culture, drifted up to 6 per trait. Species never carry
+  leanings (species are biology only, `docs/SPECIES.md`), so two Sauran
+  tribes can turn out zealous and skeptical. Spreads are wide, so a
+  reserved person in a chatty tribe still happens.
+- **Rare and innate.** About 1 birth in 40 brings a quirk neither parent
+  had (tireless, long-lived, silver-tongued, iron-willed, visionary), and
+  each parent's innate quirk passes on about a third of the time, so they
+  run in families.
+- **Learned.** Life leaves quirks that also shift the person's current
+  traits: famine-scarred (hoards food, trusts the god less), miracle-touched
+  (saw a blessing), plague survivor (wants room), bereaved (lost a parent),
+  wanderer (founded a settlement), godmade (created by a god). Later
+  micro versions add more (converts, raiders, dream witnesses).
+
+Named characters (traitorous, opportunist, zealot, firebrand, mystic,
+gossip, loner, toiler, timid, steadfast, seeker, skeptic) are read from
+the trait mix for the UI; the rules read the traits, never the name. Small
+founding groups drift apart, so one tribe can turn out mostly opportunists
+and its neighbour mostly zealots.
+
+### Utility AI — built in 0.5.3
+
+People choose, nobody orders them. An idle person scores each thing they
+could do (gather food, wood or stone, rest, pray, talk at the hearth, visit
+the neighbours, explore) with integer weights from their needs and their
+traits, adds a small whim, and does the best. The tribe's stores set how
+much each resource is needed; diligence scales the will to work; fatigue
+and low diligence pull toward rest; piety and hard times toward prayer;
+sociability builds loneliness, and curiosity turns it toward strangers.
+Everyone also has a lifelong liking for some kinds of work. So a tribe of
+zealots spends visibly more time at the hearth praying, and a tribe of
+gossips more time talking, from the same rules.
+
+It stays cheap and deterministic: integer scores, ties to a fixed order,
+each person thinking on their own beat (every 4 ticks, offset by id), each
+tribe on its own slot of its 100-tick round, and bounded searches.
+
+### Per-person faith and breakaways — built in 0.5.4
+
+Belief belongs to people, not tribes. Each person follows a god with a
+faith from 0 to 100. Left alone it settles where their piety puts it;
+prayer, their god's miracles and fellow believers lift it; hunger,
+crowding, a rival's miracle and strangers' talk wear it down. When people
+of different gods talk (visitors at a neighbour's hearth, gatherers
+meeting on unclaimed land, or a convert at home), each tries to sway the
+other: conviction, sociability and a silver tongue against loyalty, an
+iron will and the listener's openness. A doubter who is disloyal or
+curious enough converts.
+
+Gods are paid by belief itself (the sum of their believers' faith), so a
+god gains from converts in a rival's tribe even before they break away.
+When 60% of a settlement follows one rival god, it breaks away with its
+share of the stores: into that god's tribe of the same people next door,
+or as a new tribe. A tribe whose last settlement turns changes its god.
+One species can split between gods, and a god can win a people it never
+created. The player's lever is the same as always: miracles that shift the
+odds, never an order.
+
+### Tribe decisions: festivals and raids — built in 0.5.5
+
+A tribe has no mind apart from its people. When it thinks, it reads its
+temperament from them (their boldness, their faith in the patron) and
+scores what it could do, like a person: a festival for its god when it is
+devout and fed, a raid on a bordering tribe of another god when its people
+are fierce, hungry, or see a rich, thinly held neighbour. A raid is one
+step: the fiercest fifth of the tribe (never the timid) against the
+defenders of one settlement, strength from their traits and numbers, luck
+from the world `Rng`, deaths on both sides and food carried off. Raids
+leave marks (veterans grow bolder and angrier; the raided grow loyal and
+bitter) and make a tribe bank more food. So clashes come from who the
+people are, not from a script. Full war is 0.11.
+
 ### Unity UI + Rust backend — in place
 Rust owns all state and rules (`core/sim`); Unity renders and forwards input
 through the C ABI (`core/ffi`). Keep it that way: when a feature needs new

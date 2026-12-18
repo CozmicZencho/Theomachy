@@ -14,6 +14,7 @@
 //! regions it owns.
 
 use crate::map::{Map, Resource};
+use crate::personality::{Personality, Quirk, Trait};
 use crate::region::RegionId;
 use crate::{
     house_cost, PlayerId, SpeciesId, Stockpile, World, EXPAND_AT_PERCENT, HOUSE_CAPACITY, MIN_SETTLERS,
@@ -76,8 +77,23 @@ pub struct Tribe {
     /// How many people the tribe's houses hold. Births wait for room.
     pub housing: u32,
     pub temperament: Temperament,
+    /// How its people lean in each personality trait: rolled at founding,
+    /// inherited (and drifted) by tribes that break away. Children are
+    /// pulled toward it. Culture, not species, carries leanings.
+    pub culture: crate::personality::Culture,
     /// The latest omen from its god, if it still remembers it.
     pub omen: Option<Omen>,
+    /// Food per person the tribe wants banked (see `decisions`).
+    pub stores: u32,
+    /// When it last held a festival for its god.
+    pub last_festival: Option<u64>,
+    /// The latest raid it made.
+    pub last_raid: Option<crate::decisions::Raid>,
+    /// The latest dream one of its people believed, and how it turned out.
+    pub dream: Option<crate::dreams::Dream>,
+    /// How the tribe pictures its god: the symbol of the first of its god's
+    /// dreams that came true for it (later true dreams replace it).
+    pub image: Option<crate::dreams::Symbol>,
 }
 
 impl Tribe {
@@ -137,6 +153,22 @@ pub(crate) fn start_regions(map: &Map, count: usize) -> Vec<RegionId> {
     chosen
 }
 
+/// The tick (modulo [`TRIBE_THINK_INTERVAL`]) on which a tribe thinks:
+/// spread by a stride coprime to 100, so neighbouring ids think far apart.
+pub fn tribe_slot(id: TribeId) -> u64 {
+    (id.0 as u64 * 37 + TRIBE_THINK_INTERVAL / 2) % TRIBE_THINK_INTERVAL
+}
+
+/// How keen a person is to leave home for new land.
+pub fn wanderlust(p: &Personality) -> u32 {
+    let mut w = p.get(Trait::Boldness) * 2 + p.get(Trait::Curiosity) + p.get(Trait::Ambition) / 2;
+    if p.has(Quirk::PlagueSurvivor) {
+        w += 50;
+    }
+    // Loyal homebodies hold on to their hearth.
+    w.saturating_sub(p.get(Trait::Loyalty) / 2)
+}
+
 /// How crowded a region is for a species, in percent of what it tolerates:
 /// 100 means exactly at the species' [`crowd_tolerance`] (people per 100
 /// land tiles), 200 twice that.
@@ -149,18 +181,20 @@ pub fn crowding_percent(residents: u32, land_tiles: u32, species: SpeciesId) -> 
 }
 
 impl World {
-    /// Every tribe takes stock and decides what to do, on its own. Tribes
-    /// take turns going first, so no seat always gets first pick of land.
+    /// Tribes take stock and decide what to do, on their own, each on its
+    /// own slot of [`TRIBE_THINK_INTERVAL`] ticks (staggered by id), so 32
+    /// tribes never all think on one tick.
     pub(crate) fn tribes_decide(&mut self) {
-        let n = self.tribes.len();
-        if n == 0 {
+        let slot = self.tick % TRIBE_THINK_INTERVAL;
+        let thinking: Vec<TribeId> =
+            self.tribes.iter().map(|t| t.id).filter(|id| tribe_slot(*id) == slot).collect();
+        if thinking.is_empty() {
             return;
         }
-        let first = (self.tick / TRIBE_THINK_INTERVAL % n as u64) as usize;
         // Tiles don't change while tribes think, so one count serves them all.
         let riches = self.region_riches();
-        for k in 0..n {
-            self.tribe_decides(TribeId(((first + k) % n) as u32), &riches);
+        for id in thinking {
+            self.tribe_decides(id, &riches);
         }
     }
 
@@ -197,6 +231,11 @@ impl World {
             }
         }
 
+        if self.tribes[ti].settlements.is_empty() {
+            return;
+        }
+        // Settlements that have turned to another god leave first.
+        self.breakaways(id);
         let census = self.census();
         if census.tribe_people[ti] == 0 {
             // Nobody left: the tribe's land goes wild.
@@ -204,6 +243,12 @@ impl World {
                 self.region_owner[s.region.0 as usize] = None;
             }
             return;
+        }
+        // Feast, raid or neither; then think about land.
+        self.tribe_deeds(id, &census);
+        let census = self.census();
+        if census.tribe_people[ti] == 0 {
+            return; // lost everyone in a raid; the land goes wild next round
         }
 
         let tribe = &self.tribes[ti];
@@ -314,15 +359,20 @@ impl World {
         tribe.settlements.push(Settlement { region: target, hearth, founded: tick });
         self.region_owner[target.0 as usize] = Some(id);
         self.note_contacts(id);
-        let mut left = settlers;
-        for v in self.villagers.iter_mut().rev() {
-            if left == 0 {
-                break;
-            }
-            if v.tribe == id && v.home == from {
-                v.home = target;
-                left -= 1;
-            }
+        // The restless go first: the bold, the curious, the ambitious, and
+        // those who want room after sickness. Ties go to the youngest.
+        let mut movers: Vec<(u32, u32, usize)> = self
+            .villagers
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.tribe == id && v.home == from)
+            .map(|(i, v)| (wanderlust(&v.personality), v.id, i))
+            .collect();
+        movers.sort_unstable_by_key(|&(w, id, _)| std::cmp::Reverse((w, id)));
+        for &(_, _, i) in movers.iter().take(settlers as usize) {
+            let v = &mut self.villagers[i];
+            v.home = target;
+            v.personality.learn(Quirk::Wanderer);
         }
     }
 }
