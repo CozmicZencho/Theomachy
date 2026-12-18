@@ -62,15 +62,18 @@
   species 1 (Sauran) is a diamond until it has art. O sends an omen over
   the region under the mouse; whether a tribe heeds it is decided in the sim.
 - People (0.5.7, ABI 6): Shift+click picks the nearest person
-  (`theo_sim_person_near`), and `SimulationHost` re-reads their
-  `TheoPerson` every frame for the HUD Person card. `TheoPerson` stores its
+  (`theo_sim_person_near`) and opens their card in its own window
+  (`SimHud.DrawPersonWindow`, `GUILayout.Window`): draggable, closed with
+  its X, and reused for the next Shift+click. `SimulationHost` re-reads
+  their `TheoPerson` every frame and reports the window to
+  `PersonWindowRect` so clicks on it skip the map. `TheoPerson` stores its
   16 trait bytes as plain fields (`allowUnsafeCode` is off, so no fixed
-  arrays); read them with `Trait(i)` / `NatureOf(i)`. D sends the dream
-  picked on the card (symbol + meaning) to that person, aimed at the tile
-  under the mouse; the sim decides whether it is allowed and believed.
+  arrays); read them with `Trait(i)` / `NatureOf(i)`. Dreams have no key
+  (D pans the camera): pick a symbol and meaning in the window, press
+  "Choose place on map", left click a tile (that click doesn't bless),
+  then "Send dream". The sim decides whether it is allowed and believed.
 - The HUD side panel (`SimHud.cs`) collapses to one bar with its ▲/▼
-  button or Tab, and each section (World, Faith and gods, Person, Tribes, Region,
-  Controls) folds on its own; the open state is a `PlayerPrefs` display
+  button or Tab, and each section (World, Faith and gods, Tribes, Region, Controls) folds on its own; the open state is a `PlayerPrefs` display
   preference. It reports its screen rect to `SimulationHost.UiRect`, so
   clicks on the panel never bless or create on the map behind it.
 - Tile (x, y) covers world `[x, x+1) × [y, y+1)`, with y pointing up and the
