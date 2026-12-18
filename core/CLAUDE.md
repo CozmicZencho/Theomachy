@@ -33,7 +33,7 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
     break away; tribes are never removed. Tribes decide for themselves; no command
     orders a tribe (the NPC-autonomy pillar in `docs/DESIGN.md`).
   - `personality.rs`: `Personality` (eight integer `Trait`s, inborn
-    `nature`, `Quirk` bits), inheritance with species leaning and
+    `nature`, `Quirk` bits), inheritance with tribe culture (`Culture`) and
     mutation, learned quirks, and `Archetype` names read from trait mixes.
   - `ai.rs`: the utility AI. Needs (fatigue, loneliness, urge to pray),
     `Choice`s scored by `utility` from needs and traits, staggered

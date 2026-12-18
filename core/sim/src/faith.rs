@@ -24,7 +24,7 @@
 use crate::personality::{Quirk, Trait};
 use crate::player::PlayerId;
 use crate::region::RegionId;
-use crate::tribe::{Settlement, Temperament, Tribe, TribeId};
+use crate::tribe::{Settlement, Tribe, TribeId};
 use crate::{Census, Stockpile, World};
 
 /// Highest faith.
@@ -239,7 +239,6 @@ impl World {
         old.stockpile.stone -= taken.stone;
         let housing = share(old.housing).min(old.housing.saturating_sub(1));
         old.housing -= housing;
-        let temperament = old.temperament;
         let to = match host {
             Some(host) => {
                 let t = &mut self.tribes[host.0 as usize];
@@ -250,7 +249,7 @@ impl World {
                 t.settlements.push(settlement);
                 host
             }
-            None => self.found_tribe(god, species, settlement, taken, housing, temperament),
+            None => self.found_tribe(id, god, species, settlement, taken, housing),
         };
         self.region_owner[region.0 as usize] = Some(to);
         for v in self.villagers.iter_mut().filter(|v| v.tribe == id && v.home == region) {
@@ -259,15 +258,20 @@ impl World {
         self.note_contacts(to);
     }
 
+    /// A new tribe for a settlement that broke away from `parent`: it keeps
+    /// the parent's temperament and a drifted copy of its culture.
     fn found_tribe(
         &mut self,
+        parent: TribeId,
         patron: PlayerId,
         species: crate::SpeciesId,
         settlement: Settlement,
         stockpile: Stockpile,
         housing: u32,
-        temperament: Temperament,
     ) -> TribeId {
+        let temperament = self.tribes[parent.0 as usize].temperament;
+        let culture =
+            crate::personality::drift_culture(&self.tribes[parent.0 as usize].culture, &mut self.rng);
         let id = TribeId(self.tribes.len() as u32);
         self.tribes.push(Tribe {
             id,
@@ -277,6 +281,7 @@ impl World {
             stockpile,
             housing: housing.max(crate::HOUSE_CAPACITY),
             temperament,
+            culture,
             omen: None,
             stores: crate::decisions::BASE_STORES,
             last_festival: None,

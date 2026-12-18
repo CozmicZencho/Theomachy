@@ -77,6 +77,10 @@ pub struct Tribe {
     /// How many people the tribe's houses hold. Births wait for room.
     pub housing: u32,
     pub temperament: Temperament,
+    /// How its people lean in each personality trait: rolled at founding,
+    /// inherited (and drifted) by tribes that break away. Children are
+    /// pulled toward it. Culture, not species, carries leanings.
+    pub culture: crate::personality::Culture,
     /// The latest omen from its god, if it still remembers it.
     pub omen: Option<Omen>,
     /// Food per person the tribe wants banked (see `decisions`).

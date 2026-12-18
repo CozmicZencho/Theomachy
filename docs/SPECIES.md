@@ -32,37 +32,21 @@ goes through needs, not labels. A hungry, high-metabolism people may raid
 more often because it is hungry, not because its species is warlike. The test
 for any species field is: *would this still make sense to a biologist?*
 
-### Conflict with the open 0.5 personality work
+### Personality leanings are cultural (resolved in PR 15)
 
-PR 15 (0.5.2, not merged yet) adds `SpeciesTraits::personality`: a mean and
-spread per personality trait for each species. It makes **Saurans lean loyal,
-devout, diligent and reserved** and **Humans lean sociable, curious and
-ambitious**. The spreads are wide, so ranges overlap, but loyalty and piety by
-species are exactly what the rule above forbids.
+PR 15 first gave each species a personality leaning, which broke the rule
+above. Cozmic chose (Dec 18) to move it to the tribe, and PR 15 now does:
 
-**Recommended fix: move the leaning from the species to the tribe.**
-
-- Remove `personality` from `SpeciesTraits`.
-- Give each `Tribe` a `culture: [Leaning; 8]`, rolled from the world `Rng`
-  when the tribe is founded (means around 50, a modest random offset per
-  trait). This follows a precedent the sim already has: 0.4 tribes roll their
-  own boldness and devotion at founding.
-- A child is still pulled a fifth of the way toward a leaning, but toward its
-  **tribe's** culture instead of its species'. Parents' nature stays the main
-  source, so the mechanics, tests and archetypes in PR 15 carry over.
-- A settlement that breaks away (0.5.4) starts a new tribe with its parent
-  tribe's culture, then drifts with its own people. Cultures diverge over
-  history, which is what the rule wants.
-
-Effects: two Sauran tribes can be a zealous one and a skeptical one; species
-stays pure biology; the change is small if done inside PR 15 before it
-merges (one `SIM_VERSION` and save format bump it already makes, one golden
-replay re-record it already makes). Doing it after merge costs another bump
-of each.
-
-Alternatives: make every species' leaning identical and neutral (simplest,
-loses the tribe-to-tribe flavour), or keep species leanings (contradicts the
-rule). Not recommended.
+- `SpeciesTraits` has no `personality` field.
+- Each `Tribe` has a `culture: [Leaning; 8]`, rolled from the world `Rng`
+  at founding (means 50, up to 15 either way), like 0.4's boldness and
+  devotion.
+- Founders and god-made people are rolled around their tribe's culture; a
+  child is pulled a fifth of the way toward it from its parents' nature.
+- A settlement that breaks away and founds a tribe takes its parent's
+  culture, each leaning drifted up to 6.
+- A child's species is its parents'; only two people of the same species
+  have a child together.
 
 Individual quirks such as *long-lived* and *tireless* are biology of one
 person and are fine as they are.
@@ -76,7 +60,7 @@ person and are fine as they are.
 | Fertility (cost) | `birth_food_cost`, multiplied by crowding | Done |
 | Population density tolerance | `crowd_tolerance`, people per 100 land tiles; drives crowding levels 0 to 3 | Done |
 | Age of maturity | PR 15: `ADULT_AGE_PERCENT` = 15% of `min_lifespan`, only for choosing parents | Partial, global rule |
-| Personality leaning | PR 15: `SpeciesTraits::personality` | Conflicts with the rule (above) |
+| Personality leaning | Not a species attribute: `Tribe::culture` (PR 15) | Done, as culture |
 | Name for UI | `SpeciesTraits::name` (headless only; not in the ABI) | Done |
 
 Everything else is a global constant shared by every species today: hunger
@@ -326,7 +310,7 @@ change. Nothing below starts until this design is reviewed.
 
 | When | Step |
 | --- | --- |
-| **0.5.2 (PR 15, before merge)** | Move personality leanings from species to tribe culture (see the conflict section). |
+| **0.5.2 (PR 15, before merge)** | Move personality leanings from species to tribe culture. Done in PR 15. |
 | **0.5.4** | Children take their parents' species; parents must share a species. |
 | **0.6.1** (proposed, before AI gods) | Species biology v1 on the two existing species: grouped table, adult age, fertility, fixed-point metabolism, starve-at, fatigue, carry and per-house, move accumulator, sickness resistance, sight, gather rates. Pareto and fingerprint tests. `headless --species-trial`. |
 | **0.6.2** | The six new species as table rows (ids 2 to 7) with placeholder tints in Unity, coarse terrain affinity for picking land, `GameSetup` choice of species per seat, `theo_species_info` in the ABI. Balance pass in headless. |

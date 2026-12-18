@@ -4,7 +4,7 @@
 //! [`Quirk`]s. A personality comes from three places:
 //!
 //! - **Inherited.** A child's traits are the mean of its two parents',
-//!   pulled a little toward its species' leaning, plus a random mutation.
+//!   pulled a little toward its tribe's culture, plus a random mutation.
 //!   Each of a parent's innate quirks passes on with some chance.
 //! - **Innate and rare.** Now and then a child is born with a quirk neither
 //!   parent had (tireless, long-lived, silver-tongued...).
@@ -13,9 +13,10 @@
 //!   nudges traits, so the same person can change over a lifetime. Only
 //!   the inborn `nature` passes to children, never the scars.
 //!
-//! Species lean toward some traits (the `personality` row of the species
-//! table), with ranges wide enough to overlap: most Saurans are more loyal
-//! than most Humans, but not all.
+//! Leanings come from culture, never from species: species are biology
+//! only (docs/SPECIES.md). Each tribe rolls its own [`Culture`] when it is
+//! founded, so two Sauran tribes can turn out zealous and skeptical, and a
+//! tribe that breaks away takes its parent's culture and drifts from it.
 //!
 //! Named characters such as "traitorous" or "opportunist" are not stored:
 //! they are read from the trait mix by [`Personality::archetype`]. What a
@@ -24,7 +25,6 @@
 //! Integers only, and every roll uses the world `Rng`.
 
 use crate::rng::Rng;
-use crate::species::SpeciesId;
 use serde::{Deserialize, Serialize};
 
 /// Lowest and highest value of a trait.
@@ -32,8 +32,8 @@ pub const TRAIT_MAX: u8 = 100;
 /// How many traits a person has.
 pub const TRAIT_COUNT: usize = 8;
 /// A child's traits move this many percent of the way from its parents'
-/// mean toward its species' leaning.
-pub const SPECIES_PULL_PERCENT: i32 = 20;
+/// mean toward its tribe's culture.
+pub const CULTURE_PULL_PERCENT: i32 = 20;
 /// Largest mutation of an inherited trait, each way (the sum of two rolls,
 /// so small changes are likelier than big ones).
 pub const MUTATION: i32 = 28;
@@ -267,12 +267,46 @@ impl Archetype {
     }
 }
 
-/// How a species leans in one trait: people are rolled around `mean`, up
+/// How a culture leans in one trait: people are rolled around `mean`, up
 /// to `spread` either way (the sum of two rolls, so most land near it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Leaning {
     pub mean: u8,
     pub spread: u8,
+}
+
+/// A new tribe's leaning in each trait is 50 moved up to this far either way.
+pub const CULTURE_OFFSET: i32 = 15;
+/// How widely people of one culture vary around its leaning.
+pub const CULTURE_SPREAD: u8 = 42;
+/// How far each leaning moves, either way, when a settlement breaks away
+/// and starts a tribe of its own.
+pub const CULTURE_DRIFT: i32 = 6;
+
+/// A tribe's culture: how its people lean in each trait, in [`Trait`]
+/// order. Spreads are wide, so cultures overlap: a leaning is a tendency,
+/// not a rule.
+pub type Culture = [Leaning; TRAIT_COUNT];
+
+/// A culture for a tribe founded from nothing: every trait 50, shifted at
+/// random by up to [`CULTURE_OFFSET`].
+pub fn roll_culture(rng: &mut Rng) -> Culture {
+    let mut c = [Leaning::default(); TRAIT_COUNT];
+    for l in &mut c {
+        l.mean = clamp_trait(50 + bell(rng, CULTURE_OFFSET));
+        l.spread = CULTURE_SPREAD;
+    }
+    c
+}
+
+/// The culture of a tribe that broke away from one with `parent`: the same
+/// leanings, each drifted a little.
+pub fn drift_culture(parent: &Culture, rng: &mut Rng) -> Culture {
+    let mut c = *parent;
+    for l in &mut c {
+        l.mean = clamp_trait(l.mean as i32 + bell(rng, CULTURE_DRIFT));
+    }
+    c
 }
 
 /// What a person is like.
@@ -324,9 +358,9 @@ impl Personality {
     }
 
     /// A personality for someone with no parents in the world (a founder
-    /// or a god's creation): each trait rolled around its species' leaning.
-    pub fn roll(species: SpeciesId, rng: &mut Rng) -> Personality {
-        let leaning = species.traits().personality;
+    /// or a god's creation): each trait rolled around its tribe's culture.
+    pub fn roll(culture: &Culture, rng: &mut Rng) -> Personality {
+        let leaning = culture;
         let mut p = Personality::default();
         for (i, l) in leaning.iter().enumerate() {
             p.nature[i] = clamp_trait(l.mean as i32 + bell(rng, l.spread as i32));
@@ -338,15 +372,15 @@ impl Personality {
         p
     }
 
-    /// A child's personality: the mean of its parents, pulled toward the
-    /// species' leaning, plus mutation. Innate quirks pass on by chance,
+    /// A child's personality: the mean of its parents, pulled toward its
+    /// tribe's culture, plus mutation. Innate quirks pass on by chance,
     /// and now and then a new one appears.
-    pub fn inherit(a: &Personality, b: &Personality, species: SpeciesId, rng: &mut Rng) -> Personality {
-        let leaning = species.traits().personality;
+    pub fn inherit(a: &Personality, b: &Personality, culture: &Culture, rng: &mut Rng) -> Personality {
+        let leaning = culture;
         let mut p = Personality::default();
         for (i, l) in leaning.iter().enumerate() {
             let mean = (a.nature[i] as i32 + b.nature[i] as i32) / 2;
-            let pulled = mean + (l.mean as i32 - mean) * SPECIES_PULL_PERCENT / 100;
+            let pulled = mean + (l.mean as i32 - mean) * CULTURE_PULL_PERCENT / 100;
             p.nature[i] = clamp_trait(pulled + bell(rng, MUTATION));
         }
         p.traits = p.nature;
@@ -417,40 +451,61 @@ fn clamp_trait(v: i32) -> u8 {
 mod tests {
     use super::*;
 
-    fn mean_of(species: SpeciesId, t: Trait, n: u32) -> u32 {
+    fn culture(loyalty: u8, sociability: u8) -> Culture {
+        let mut c = [Leaning { mean: 50, spread: CULTURE_SPREAD }; TRAIT_COUNT];
+        c[Trait::Loyalty as usize].mean = loyalty;
+        c[Trait::Sociability as usize].mean = sociability;
+        c
+    }
+
+    fn mean_of(c: &Culture, t: Trait, n: u32) -> u32 {
         let mut rng = Rng::new(9);
-        (0..n).map(|_| Personality::roll(species, &mut rng).get(t)).sum::<u32>() / n
+        (0..n).map(|_| Personality::roll(c, &mut rng).get(t)).sum::<u32>() / n
     }
 
     #[test]
-    fn species_lean_but_overlap() {
-        // Saurans lean loyal and Humans sociable, on average...
+    fn cultures_lean_but_overlap() {
+        // A loyal, reserved culture and a fickle, talkative one differ on
+        // average...
+        let (clannish, open) = (culture(65, 38), culture(40, 62));
         let n = 2_000;
-        assert!(mean_of(SpeciesId::SAURAN, Trait::Loyalty, n) > mean_of(SpeciesId::HUMAN, Trait::Loyalty, n));
-        assert!(
-            mean_of(SpeciesId::HUMAN, Trait::Sociability, n)
-                > mean_of(SpeciesId::SAURAN, Trait::Sociability, n)
-        );
-        // ...but the ranges overlap: some Humans are more loyal than some
-        // Saurans.
+        assert!(mean_of(&clannish, Trait::Loyalty, n) > mean_of(&open, Trait::Loyalty, n));
+        assert!(mean_of(&open, Trait::Sociability, n) > mean_of(&clannish, Trait::Sociability, n));
+        // ...but the ranges overlap.
         let mut rng = Rng::new(3);
-        let humans: Vec<u32> =
-            (0..500).map(|_| Personality::roll(SpeciesId::HUMAN, &mut rng).get(Trait::Loyalty)).collect();
-        let saurans: Vec<u32> =
-            (0..500).map(|_| Personality::roll(SpeciesId::SAURAN, &mut rng).get(Trait::Loyalty)).collect();
-        assert!(humans.iter().max() > saurans.iter().min());
+        let a: Vec<u32> = (0..500).map(|_| Personality::roll(&open, &mut rng).get(Trait::Loyalty)).collect();
+        let b: Vec<u32> =
+            (0..500).map(|_| Personality::roll(&clannish, &mut rng).get(Trait::Loyalty)).collect();
+        assert!(a.iter().max() > b.iter().min());
+    }
+
+    #[test]
+    fn tribes_roll_their_own_cultures_and_breakaways_drift() {
+        let mut rng = Rng::new(11);
+        let cultures: Vec<Culture> = (0..20).map(|_| roll_culture(&mut rng)).collect();
+        for c in &cultures {
+            for l in c {
+                assert!((35..=65).contains(&l.mean), "{}", l.mean);
+            }
+        }
+        assert!(cultures.windows(2).any(|w| w[0] != w[1]), "every tribe rolled the same culture");
+        let child = drift_culture(&cultures[0], &mut rng);
+        for (a, b) in cultures[0].iter().zip(child) {
+            assert!((a.mean as i32 - b.mean as i32).abs() <= CULTURE_DRIFT);
+            assert_eq!(a.spread, b.spread);
+        }
     }
 
     #[test]
     fn children_take_after_their_parents() {
         let mut rng = Rng::new(1);
-        let mut bold = Personality::roll(SpeciesId::HUMAN, &mut rng);
+        let mut bold = Personality::roll(&culture(50, 50), &mut rng);
         bold.nature = [90; TRAIT_COUNT];
         let mut meek = bold;
         meek.nature = [10; TRAIT_COUNT];
         for _ in 0..200 {
-            let high = Personality::inherit(&bold, &bold, SpeciesId::HUMAN, &mut rng);
-            let low = Personality::inherit(&meek, &meek, SpeciesId::HUMAN, &mut rng);
+            let high = Personality::inherit(&bold, &bold, &culture(50, 50), &mut rng);
+            let low = Personality::inherit(&meek, &meek, &culture(50, 50), &mut rng);
             for i in 0..TRAIT_COUNT {
                 assert!(high.traits[i] > low.traits[i], "a child of bold parents came out meeker");
             }
@@ -460,12 +515,12 @@ mod tests {
     #[test]
     fn innate_quirks_run_in_families_and_learned_ones_do_not() {
         let mut rng = Rng::new(5);
-        let mut parent = Personality::roll(SpeciesId::HUMAN, &mut rng);
+        let mut parent = Personality::roll(&culture(50, 50), &mut rng);
         parent.quirks = Quirk::LongLived.bit() | Quirk::FamineScarred.bit();
         let n = 1_000;
         let mut long_lived = 0;
         for _ in 0..n {
-            let child = Personality::inherit(&parent, &parent, SpeciesId::HUMAN, &mut rng);
+            let child = Personality::inherit(&parent, &parent, &culture(50, 50), &mut rng);
             long_lived += child.has(Quirk::LongLived) as u32;
             assert!(!child.has(Quirk::FamineScarred));
         }

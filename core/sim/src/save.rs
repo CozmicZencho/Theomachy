@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const SAVE_MAGIC: [u8; 4] = *b"THEO";
-pub const SAVE_FORMAT_VERSION: u16 = 13;
+pub const SAVE_FORMAT_VERSION: u16 = 14;
 const HEADER_LEN: usize = 10;
 
 #[derive(Debug, PartialEq, Eq)]

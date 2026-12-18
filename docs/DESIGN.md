@@ -52,13 +52,17 @@ piety, sociability, boldness, diligence, curiosity and temper. They come
 from three places:
 
 - **Inherited.** A child's inborn *nature* is the mean of its parents',
-  pulled a fifth of the way toward its species' leaning, plus a mutation
+  pulled a fifth of the way toward its tribe's culture, plus a mutation
   large enough that siblings differ. Only nature passes on, never scars, so
   a famine marks one generation and not every generation after it.
-- **Species-leaning, overlapping.** Each species has a mean and spread per
-  trait (`SPECIES[..].personality`): Saurans lean loyal, devout, diligent
-  and reserved; Humans lean sociable, curious and ambitious. The spreads
-  are wide, so a reserved Human and a chatty Sauran both happen.
+- **Culture-leaning, overlapping.** Each tribe has a culture, a mean and
+  spread per trait (`Tribe::culture`), rolled at founding around 50 (up to
+  15 either way). Founders and god-made people are rolled around it, and
+  children are pulled toward it. A settlement that breaks away takes its
+  parent's culture, drifted up to 6 per trait. Species never carry
+  leanings (species are biology only, `docs/SPECIES.md`), so two Sauran
+  tribes can turn out zealous and skeptical. Spreads are wide, so a
+  reserved person in a chatty tribe still happens.
 - **Rare and innate.** About 1 birth in 40 brings a quirk neither parent
   had (tireless, long-lived, silver-tongued, iron-willed, visionary), and
   each parent's innate quirk passes on about a third of the time, so they

@@ -53,7 +53,7 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 13;
+pub const SIM_VERSION: u32 = 14;
 
 use serde::{Deserialize, Serialize};
 
@@ -361,6 +361,7 @@ impl World {
                 devotion: (MIN_START_DEVOTION + world.rng.below(DEVOTION_SPREAD + 1)) as u8,
             };
             let hearth = world.map.regions[region.0 as usize].center;
+            let culture = personality::roll_culture(&mut world.rng);
             world.tribes.push(Tribe {
                 id,
                 patron: PlayerId(i as u8),
@@ -369,6 +370,7 @@ impl World {
                 stockpile: Stockpile { food: 30, wood: 0, stone: 0 },
                 housing: START_HOUSING,
                 temperament,
+                culture,
                 omen: None,
                 stores: decisions::BASE_STORES,
                 last_festival: None,
@@ -626,18 +628,23 @@ impl World {
     ) {
         let id = self.next_villager_id;
         self.next_villager_id += 1;
-        let species = self.tribes[tribe.0 as usize].species;
+        // A child is its parents' species; anyone else, the tribe's.
+        let species = match origin {
+            Origin::Child(a, _) => self.villagers[a].species,
+            _ => self.tribes[tribe.0 as usize].species,
+        };
         let traits = species.traits();
         let mut lifespan = traits.min_lifespan + self.rng.below(traits.lifespan_spread);
         let patron = self.tribes[tribe.0 as usize].patron;
+        let culture = self.tribes[tribe.0 as usize].culture;
         let (personality, parents, god, faith) = match origin {
             Origin::Founder => {
-                let p = Personality::roll(species, &mut self.rng);
+                let p = Personality::roll(&culture, &mut self.rng);
                 let faith = faith::starting_faith(p.get(Trait::Piety), self.rng.below(21));
                 (p, [0, 0], patron, faith)
             }
             Origin::Godmade(maker) => {
-                let mut p = Personality::roll(species, &mut self.rng);
+                let mut p = Personality::roll(&culture, &mut self.rng);
                 p.learn(Quirk::Godmade);
                 (p, [0, 0], maker, 80)
             }
@@ -647,7 +654,7 @@ impl World {
                 // Children are raised in the faith of the more devout parent.
                 let god = if pa.faith >= pb.faith { pa.god } else { pb.god };
                 let raised = (pa.faith as u32 + pb.faith as u32) / 4;
-                let p = Personality::inherit(&pa.personality, &pb.personality, species, &mut self.rng);
+                let p = Personality::inherit(&pa.personality, &pb.personality, &culture, &mut self.rng);
                 let faith = faith::starting_faith(p.get(Trait::Piety), raised / 2);
                 (p, ids, god, faith)
             }
@@ -846,11 +853,11 @@ impl World {
     /// Two parents for a child born at `region`: adults living there if
     /// there are two, else any two of the tribe, picked at random.
     fn choose_parents(&mut self, tribe: TribeId, region: RegionId) -> Option<(usize, usize)> {
-        let adult_age = self.tribes[tribe.0 as usize].species.traits().min_lifespan * ADULT_AGE_PERCENT / 100;
+        let adult = |v: &Villager| v.age >= v.species.traits().min_lifespan * ADULT_AGE_PERCENT / 100;
         let mut pool: Vec<usize> = (0..self.villagers.len())
             .filter(|&i| {
                 let v = &self.villagers[i];
-                v.tribe == tribe && v.home == region && v.age >= adult_age
+                v.tribe == tribe && v.home == region && adult(v)
             })
             .collect();
         if pool.len() < 2 {
@@ -859,12 +866,16 @@ impl World {
         if pool.len() < 2 {
             return None;
         }
-        let a = self.rng.below(pool.len() as u32) as usize;
-        let mut b = self.rng.below(pool.len() as u32 - 1) as usize;
-        if b >= a {
-            b += 1;
+        // Only two people of the same species have a child together.
+        let a = pool[self.rng.below(pool.len() as u32) as usize];
+        let species = self.villagers[a].species;
+        let mates: Vec<usize> =
+            pool.into_iter().filter(|&i| i != a && self.villagers[i].species == species).collect();
+        if mates.is_empty() {
+            return None;
         }
-        Some((pool[a], pool[b]))
+        let b = mates[self.rng.below(mates.len() as u32) as usize];
+        Some((a, b))
     }
 
     /// Children of the people who died (ids in `dead`) mourn them.
@@ -1012,6 +1023,10 @@ impl World {
             h.u32(tribe.housing);
             h.u32(tribe.temperament.boldness as u32);
             h.u32(tribe.temperament.devotion as u32);
+            for l in tribe.culture {
+                h.u32(l.mean as u32);
+                h.u32(l.spread as u32);
+            }
             match tribe.omen {
                 None => h.u32(0),
                 Some(o) => {
@@ -1509,28 +1524,31 @@ mod tests {
 
     #[test]
     fn devout_and_sociable_people_live_differently() {
-        // One world, run twice: once with everyone devout and reserved,
-        // once with everyone doubting and talkative.
-        let base = World::new(12345, 64, 64);
-        let mut devout = base.clone();
-        let mut chatty = base;
+        // Each world run twice: once with everyone devout and reserved,
+        // once with everyone doubting and talkative. Several worlds, since
+        // how much time a tribe has to spare depends on its culture.
         let set = |w: &mut World, piety: u8, soc: u8| {
             for v in &mut w.villagers {
                 v.personality.traits[Trait::Piety as usize] = piety;
                 v.personality.traits[Trait::Sociability as usize] = soc;
             }
         };
-        set(&mut devout, 100, 0);
-        set(&mut chatty, 0, 100);
         let (mut prayers, mut talks) = ([0u32; 2], [0u32; 2]);
-        for _ in 0..3_000 {
-            for (i, w) in [&mut devout, &mut chatty].into_iter().enumerate() {
-                w.step(&[]);
-                // Newborns take after these parents' nature, not the
-                // override, so keep only the founders in the count.
-                for v in w.villagers.iter().filter(|v| v.id <= STARTING_VILLAGERS) {
-                    prayers[i] += (v.activity == Activity::Praying) as u32;
-                    talks[i] += (v.activity == Activity::Talking) as u32;
+        for seed in [12345, 2, 3] {
+            let base = World::new(seed, 64, 64);
+            let mut devout = base.clone();
+            let mut chatty = base;
+            set(&mut devout, 100, 0);
+            set(&mut chatty, 0, 100);
+            for _ in 0..3_000 {
+                for (i, w) in [&mut devout, &mut chatty].into_iter().enumerate() {
+                    w.step(&[]);
+                    // Newborns take after these parents' nature, not the
+                    // override, so keep only the founders in the count.
+                    for v in w.villagers.iter().filter(|v| v.id <= STARTING_VILLAGERS) {
+                        prayers[i] += (v.activity == Activity::Praying) as u32;
+                        talks[i] += (v.activity == Activity::Talking) as u32;
+                    }
                 }
             }
         }
