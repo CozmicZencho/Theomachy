@@ -174,11 +174,20 @@ Promotion and demotion happen at tick boundaries by deterministic rules, so
 every peer and every replay makes the same choice. Promotion seeds villagers
 from the aggregates with the world RNG.
 
-### Paper-to-3D terrain map; LOD, culling and zoom crossfade — Unity side
-These are presentation only and can be as elaborate as you like. Drive both
-the paper map and the 3D terrain from the same simulation data (terrain, and
-later elevation and region ids exported through the ABI). Crossfade on zoom
-in Unity; the simulation never knows the zoom level.
+### Full 3D with a campaign camera; LOD, culling and zoom — Unity side
+Decided Dec 18 2026, replacing the earlier 2D and 2.5D plans: the game is
+full 3D, viewed like the campaign map of Total War: Warhammer III, which is
+how a god looks down on the world. Zoomed out, a strategic map (parchment
+style, region borders) with markers for groups, notable people and
+settlements, and species emblems (fur tuft for beastkin, scale for
+lizard-kin). Zoomed in, the real place in 3D: distinct terrain and a
+settlement's people walking about. The zoom level orchestrates what is
+drawn (markers far, models close, LOD and culling between).
+
+All of it is presentation only. Drive the map and the 3D world from the same
+simulation data (terrain, elevation, region ids, people, settlements,
+exported through the ABI); the simulation never knows the zoom level or
+where the camera is. Starts with the 0.9 visual pass.
 
 The core currently exports terrain type per tile. Exporting the elevation
 value it already computes is the first ABI addition this needs.
