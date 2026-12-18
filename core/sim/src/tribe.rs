@@ -157,9 +157,25 @@ impl World {
             return;
         }
         let first = (self.tick / TRIBE_THINK_INTERVAL % n as u64) as usize;
+        // Tiles don't change while tribes think, so one count serves them all.
+        let riches = self.region_riches();
         for k in 0..n {
-            self.tribe_decides(TribeId(((first + k) % n) as u32));
+            self.tribe_decides(TribeId(((first + k) % n) as u32), &riches);
         }
+    }
+
+    /// Resource tiles per region, by kind (indexed by `RegionId`, then by
+    /// [`Resource`]).
+    pub(crate) fn region_riches(&self) -> Vec<[u32; 3]> {
+        let mut riches = vec![[0u32; 3]; self.map.regions.len()];
+        for (tile, region) in self.map.tiles.iter().zip(&self.map.tile_region) {
+            if let (true, Some(resource)) =
+                (*region != RegionId::NONE && tile.amount > 0, tile.terrain.resource())
+            {
+                riches[region.0 as usize][resource as usize] += 1;
+            }
+        }
+        riches
     }
 
     /// One tribe's turn: forget stale omens, let the land of a dead tribe go
@@ -171,7 +187,7 @@ impl World {
     /// or when it heeds an omen, and only if it can feed the journey. It picks the free neighbouring region richest in resources,
     /// with some chance in it; a heeding tribe picks the one nearest the
     /// omen. A third of the crowded settlement moves there.
-    fn tribe_decides(&mut self, id: TribeId) {
+    fn tribe_decides(&mut self, id: TribeId, riches: &[[u32; 3]]) {
         let ti = id.0 as usize;
         let tick = self.tick;
         let tribe = &mut self.tribes[ti];
@@ -233,15 +249,6 @@ impl World {
         candidates.dedup();
         if candidates.is_empty() {
             return;
-        }
-        // Resource tiles per region, by kind.
-        let mut riches = vec![[0u32; 3]; self.map.regions.len()];
-        for (tile, region) in self.map.tiles.iter().zip(&self.map.tile_region) {
-            if let (true, Some(resource)) =
-                (*region != RegionId::NONE && tile.amount > 0, tile.terrain.resource())
-            {
-                riches[region.0 as usize][resource as usize] += 1;
-            }
         }
         // Only stuck, not crowded or called: go only where the missing
         // wood or stone is.

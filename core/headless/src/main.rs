@@ -11,6 +11,8 @@
 //!   theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N]
 //!                      [--scripted] [--record FILE] [--map] [--regions] [--tribes]
 //!   theomachy-headless --replay FILE [--map] [--regions] [--tribes]
+//!   theomachy-headless --bench [--seed N] [--ticks N] [--size N] [--ai-gods N]
+//!                      [--budget-us N]
 //!
 //! `--scripted` makes every god issue a few commands on a fixed schedule, so
 //! a recording exercises inputs, ordering and validation. `--replay` plays a
@@ -20,12 +22,27 @@
 //! `--tribes` prints every tribe at the end: its god, species, people,
 //! regions, stockpile, temperament and omen. On `--map`, hearths show their
 //! tribe's number.
+//!
+//! `--bench` is the performance benchmark CI runs: by default the largest
+//! map (512x512) with 32 gods and their tribes, for 10,000 ticks with no
+//! input. It reports ms/tick (mean, slowest tick, and the slowest second of
+//! play at speed 5, i.e. 160 ticks in a row) and exits with status 1 when
+//! the mean or the slowest second goes over `--budget-us` microseconds per
+//! tick (default 6,000: speed 5 runs 160 ticks a second, so each may take
+//! about 6 ms). Single slow ticks are reported but not failed on, since a
+//! shared CI runner can stall for a moment; a whole slow second can't hide.
 
+use std::time::{Duration, Instant};
 use theomachy_sim::rng::Rng;
 use theomachy_sim::{Command, GameSetup, PlayerId, Replay, Session, Terrain, Tribe, World, SIM_VERSION};
 
 /// How hearths are marked on the `--map`, by tribe id.
 const TRIBE_MARKS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUV";
+
+/// Ticks in one second of play at the top speed (speed 5).
+const TOP_SPEED_TICKS: usize = 160;
+/// Default benchmark budget per tick, in microseconds: 1/160 s, rounded down.
+const DEFAULT_BUDGET_US: u64 = 6_000;
 
 /// Ticks between scripted commands.
 const SCRIPT_INTERVAL: u64 = 250;
@@ -41,11 +58,15 @@ struct Options {
     show_map: bool,
     show_regions: bool,
     show_tribes: bool,
+    bench: bool,
+    budget_us: u64,
 }
 
 fn main() {
     let opts = parse_args();
-    if let Some(path) = &opts.replay {
+    if opts.bench {
+        bench(&opts);
+    } else if let Some(path) = &opts.replay {
         play_replay(path, opts.show_map, opts.show_regions, opts.show_tribes);
     } else {
         run(&opts);
@@ -123,6 +144,83 @@ fn issue_scripted_commands(session: &mut Session, rng: &mut Rng) {
             session.submit(god, Command::Omen { x, y });
         }
     }
+}
+
+/// Times every tick of a large match and checks it against the budget.
+fn bench(opts: &Options) {
+    let setup = GameSetup::with_ai_gods(opts.seed, opts.size, opts.size, opts.ai_gods);
+    let started = Instant::now();
+    let mut session = Session::new(setup);
+    let generation = started.elapsed();
+    let world = session.world();
+    println!(
+        "bench: sim version {SIM_VERSION}, seed {}, {}x{} map, {} god(s), {} tribe(s), {} ticks; world built in {} ms",
+        opts.seed,
+        world.map.width,
+        world.map.height,
+        world.players.len(),
+        world.tribes.len(),
+        opts.ticks,
+        generation.as_millis()
+    );
+    let mut times: Vec<Duration> = Vec::with_capacity(opts.ticks as usize);
+    let report_every = (opts.ticks / 10).max(1);
+    for _ in 0..opts.ticks {
+        let t = Instant::now();
+        session.step();
+        times.push(t.elapsed());
+        let world = session.world();
+        if world.tick % report_every == 0 {
+            let recent = &times[times.len().saturating_sub(report_every as usize)..];
+            let mean = recent.iter().sum::<Duration>() / recent.len().max(1) as u32;
+            println!(
+                "tick {:>6}  people {:>6}  regions held {:>4}  mean of last {} ticks {:.3} ms",
+                world.tick,
+                world.population(),
+                world.region_owner.iter().filter(|o| o.is_some()).count(),
+                recent.len(),
+                mean.as_secs_f64() * 1e3
+            );
+        }
+    }
+    if times.is_empty() {
+        return;
+    }
+    let total: Duration = times.iter().sum();
+    let mean = total / times.len() as u32;
+    let (worst_tick, worst) =
+        times.iter().enumerate().max_by_key(|&(_, d)| *d).map(|(i, d)| (i, *d)).unwrap();
+    let window = TOP_SPEED_TICKS.min(times.len());
+    let mut sum: Duration = times[..window].iter().sum();
+    let mut worst_second = sum;
+    for i in window..times.len() {
+        sum = sum + times[i] - times[i - window];
+        worst_second = worst_second.max(sum);
+    }
+    let worst_second_mean = worst_second / window as u32;
+    let mut sorted = times.clone();
+    sorted.sort();
+    let p99 = sorted[(sorted.len() * 99 / 100).min(sorted.len() - 1)];
+    let ms = |d: Duration| d.as_secs_f64() * 1e3;
+    println!("state hash {:016x}", session.world().state_hash());
+    println!(
+        "ms/tick: mean {:.3}, p99 {:.3}, worst {:.3} (tick {}), slowest {window}-tick second {:.3} per tick",
+        ms(mean),
+        ms(p99),
+        ms(worst),
+        worst_tick,
+        ms(worst_second_mean)
+    );
+    let budget = Duration::from_micros(opts.budget_us);
+    if mean > budget || worst_second_mean > budget {
+        eprintln!(
+            "OVER BUDGET: {:.3} ms/tick allowed (speed 5 needs {} ticks a second)",
+            ms(budget),
+            TOP_SPEED_TICKS
+        );
+        std::process::exit(1);
+    }
+    println!("OK: within the {:.3} ms/tick budget", ms(budget));
 }
 
 fn play_replay(path: &str, show_map: bool, show_regions: bool, show_tribes: bool) {
@@ -313,15 +411,31 @@ fn parse_args() -> Options {
         show_map: false,
         show_regions: false,
         show_tribes: false,
+        bench: false,
+        budget_us: DEFAULT_BUDGET_US,
     };
+    let mut sized = false;
+    let mut ticked = false;
+    let mut seated = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut number = || args.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or_else(|| usage());
         match arg.as_str() {
             "--seed" => opts.seed = number(),
-            "--ticks" => opts.ticks = number(),
-            "--size" => opts.size = number() as u32,
-            "--ai-gods" => opts.ai_gods = number() as usize,
+            "--ticks" => {
+                opts.ticks = number();
+                ticked = true;
+            }
+            "--size" => {
+                opts.size = number() as u32;
+                sized = true;
+            }
+            "--ai-gods" => {
+                opts.ai_gods = number() as usize;
+                seated = true;
+            }
+            "--bench" => opts.bench = true,
+            "--budget-us" => opts.budget_us = number(),
             "--scripted" => opts.scripted = true,
             "--map" => opts.show_map = true,
             "--regions" => opts.show_regions = true,
@@ -329,6 +443,18 @@ fn parse_args() -> Options {
             "--record" => opts.record = Some(args.next().unwrap_or_else(|| usage())),
             "--replay" => opts.replay = Some(args.next().unwrap_or_else(|| usage())),
             _ => usage(),
+        }
+    }
+    // The benchmark defaults to the largest match: 512x512, 32 gods.
+    if opts.bench {
+        if !sized {
+            opts.size = 512;
+        }
+        if !ticked {
+            opts.ticks = 10_000;
+        }
+        if !seated {
+            opts.ai_gods = 31;
         }
     }
     opts
@@ -342,7 +468,8 @@ fn fail(message: &str) -> ! {
 fn usage() -> ! {
     eprintln!(
         "usage: theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N] [--scripted] [--record FILE] [--map] [--regions] [--tribes]\n       \
-         theomachy-headless --replay FILE [--map] [--regions] [--tribes]"
+         theomachy-headless --replay FILE [--map] [--regions] [--tribes]\n       \
+         theomachy-headless --bench [--seed N] [--ticks N] [--size N] [--ai-gods N] [--budget-us N]"
     );
     std::process::exit(2);
 }

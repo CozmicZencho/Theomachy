@@ -40,7 +40,8 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
   except the opaque handle. Struct sizes are pinned by a test.
 - `headless`: a terminal runner that prints stats, the state hash and an
   ASCII map, records replays (`--record`, with `--scripted` inputs from
-  `--ai-gods` seats) and checks them (`--replay`).
+  `--ai-gods` seats) and checks them (`--replay`). `--bench` is the
+  performance budget CI enforces (512x512, 32 gods, 6 ms/tick).
 
 ## Conventions
 
