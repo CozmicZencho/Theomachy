@@ -61,6 +61,11 @@
   and are presentation only. Villagers are drawn in their tribe's colour;
   species 1 (Sauran) is a diamond until it has art. O sends an omen over
   the region under the mouse; whether a tribe heeds it is decided in the sim.
+- The HUD side panel (`SimHud.cs`) collapses to one bar with its ▲/▼
+  button or Tab, and each section (World, Faith and gods, Tribes, Region,
+  Controls) folds on its own; the open state is a `PlayerPrefs` display
+  preference. It reports its screen rect to `SimulationHost.UiRect`, so
+  clicks on the panel never bless or create on the map behind it.
 - Tile (x, y) covers world `[x, x+1) × [y, y+1)`, with y pointing up and the
   camera looking down +z.
 
