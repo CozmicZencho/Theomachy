@@ -33,6 +33,18 @@ namespace Theomachy.Simulation
         /// <summary>Set while a menu is open, so keys and clicks do not reach the world.</summary>
         [NonSerialized] public bool InputBlocked;
 
+        /// <summary>
+        /// Where the HUD panel is on screen (GUI coordinates, y down), set by
+        /// the HUD each frame. Clicks there go to the panel, not the map.
+        /// </summary>
+        [NonSerialized] public Rect UiRect;
+
+        bool MouseOverUi()
+        {
+            var m = Input.mousePosition;
+            return UiRect.Contains(new Vector2(m.x, Screen.height - m.y));
+        }
+
         public NativeSim Sim { get; private set; }
 
         /// <summary>Latest stats, refreshed every frame.</summary>
@@ -203,7 +215,7 @@ namespace Theomachy.Simulation
 
             // Divine powers. Left click blesses the land, right click creates a villager.
             var cam = Camera.main;
-            if (cam == null || GUIUtility.hotControl != 0) return;
+            if (cam == null || GUIUtility.hotControl != 0 || MouseOverUi()) return;
             bool bless = Input.GetMouseButtonDown(0);
             bool create = Input.GetMouseButtonDown(1);
             if (!bless && !create) return;
