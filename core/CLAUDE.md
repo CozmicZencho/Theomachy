@@ -54,6 +54,9 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
   - `domain.rs`: creature domains (`DomainId`, the `DOMAINS` table), a
     god's one-time choice, and guidance: a creature leads one person to
     food if they choose to follow (`Villager::guide`, `Task::FollowCreature`).
+    In the domain opening (`Opening::Domains`, 0.6.4) people start with no
+    god (`PlayerId::NONE`); guard any `players[...]` index or `1 << god`
+    against it.
   - `clock.rs`: turns wall time into ticks (pause and speed).
   - `rng.rs`: `Rng` (ChaCha8) and `hash2`, a stateless coordinate hash for generation.
   - `save.rs`: versioned saves of a `Session` (`THEO` magic, a `u16` format

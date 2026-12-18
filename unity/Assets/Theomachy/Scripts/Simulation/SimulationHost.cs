@@ -24,6 +24,9 @@ namespace Theomachy.Simulation
                  "but their tribes live and expand on their own.")]
         [Range(0, 31)] public int aiGods = 1;
 
+        [Tooltip("Start with only a creature domain: every tribe believes in no god until gods win believers.")]
+        public bool domainOpening;
+
         /// <summary>
         /// A world already loaded from a save. When set before Awake, the host
         /// runs it instead of generating a new one from the fields above.
@@ -66,7 +69,7 @@ namespace Theomachy.Simulation
         {
             try
             {
-                Sim = preloaded ?? new NativeSim(seed, mapWidth, mapHeight, aiGods);
+                Sim = preloaded ?? new NativeSim(seed, mapWidth, mapHeight, aiGods, domainOpening);
                 preloaded = null;
                 Stats = Sim.GetStats();
             }

@@ -334,12 +334,18 @@ impl World {
     /// Where a tribe's land borders another god's tribe, the believers meet,
     /// and each god learns of the other through them.
     pub(crate) fn note_contacts(&mut self, id: TribeId) {
+        if !self.tribes[id.0 as usize].patron.is_god() {
+            return; // a tribe with no god introduces no one
+        }
         let tribe = &self.tribes[id.0 as usize];
         let mut met = 0u32;
         for s in &tribe.settlements {
             for n in &self.map.regions[s.region.0 as usize].neighbours {
                 if let Some(other) = self.region_owner[n.0 as usize] {
-                    met |= 1u32 << self.tribes[other.0 as usize].patron.0 as u32;
+                    let god = self.tribes[other.0 as usize].patron;
+                    if god.is_god() {
+                        met |= 1u32 << god.0 as u32;
+                    }
                 }
             }
         }

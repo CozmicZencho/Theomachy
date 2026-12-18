@@ -38,7 +38,7 @@ pub use domain::{DomainId, Guidance, DOMAINS};
 pub use input::{Input, RejectReason, Rejection};
 pub use map::{Island, IslandId, Map, Resource, Terrain, Tile};
 pub use personality::{Archetype, Personality, Quirk, QuirkKind, Trait};
-pub use player::{GameSetup, PantheonId, Player, PlayerId, PlayerKind, PlayerSetup, MAX_PLAYERS};
+pub use player::{GameSetup, Opening, PantheonId, Player, PlayerId, PlayerKind, PlayerSetup, MAX_PLAYERS};
 pub use region::{Region, RegionId};
 pub use replay::{Replay, ReplayError, ReplayReport};
 pub use rng::Rng;
@@ -55,7 +55,7 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 17;
+pub const SIM_VERSION: u32 = 18;
 
 use serde::{Deserialize, Serialize};
 
@@ -385,9 +385,14 @@ impl World {
             };
             let hearth = world.map.regions[region.0 as usize].center;
             let culture = personality::roll_culture(&mut world.rng);
+            // In the domain opening the tribe believes in no god yet.
+            let patron = match setup.opening {
+                Opening::Tribes => PlayerId(i as u8),
+                Opening::Domains => PlayerId::NONE,
+            };
             world.tribes.push(Tribe {
                 id,
-                patron: PlayerId(i as u8),
+                patron,
                 species: seats[i]
                     .species
                     .filter(|s| (s.0 as usize) < SPECIES.len())
@@ -692,10 +697,14 @@ impl World {
         let mut lifespan = life.min_lifespan + self.rng.below(life.lifespan_spread);
         let patron = self.tribes[tribe.0 as usize].patron;
         let culture = self.tribes[tribe.0 as usize].culture;
+        // People of a tribe with no god, and children raised by
+        // unbelievers, believe in nothing (faith 0) until a god wins them.
         let (personality, parents, god, faith) = match origin {
             Origin::Founder => {
                 let p = Personality::roll(&culture, &mut self.rng);
-                let faith = faith::starting_faith(p.get(Trait::Piety), self.rng.below(21));
+                let roll = self.rng.below(21);
+                let faith =
+                    if patron.is_god() { faith::starting_faith(p.get(Trait::Piety), roll) } else { 0 };
                 (p, [0, 0], patron, faith)
             }
             Origin::Godmade(maker) => {
@@ -710,7 +719,8 @@ impl World {
                 let god = if pa.faith >= pb.faith { pa.god } else { pb.god };
                 let raised = (pa.faith as u32 + pb.faith as u32) / 4;
                 let p = Personality::inherit(&pa.personality, &pb.personality, &culture, &mut self.rng);
-                let faith = faith::starting_faith(p.get(Trait::Piety), raised / 2);
+                let faith =
+                    if god.is_god() { faith::starting_faith(p.get(Trait::Piety), raised / 2) } else { 0 };
                 (p, ids, god, faith)
             }
         };
