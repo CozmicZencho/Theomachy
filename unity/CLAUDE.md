@@ -79,6 +79,10 @@
   one (once). The person window then offers "Send a creature to lead them
   there", which uses the same chosen place as dreams
   (`SimulationHost.SendGuide`). The person decides whether to follow.
+- Domain opening (0.6.4, ABI 9): the new-game screen's "Start with only a
+  domain" passes opening 1 to `theo_sim_create_match_opening`. Tribes and
+  people then show "no god" (`TheomachyNative.NoGod`, 255) until a god
+  wins them; `NativeSim.GodName` formats it.
 - The HUD side panel (`SimHud.cs`) collapses to one bar with its ▲/▼
   button or Tab, and each section (World, Faith and gods, Tribes, Region, Controls) folds on its own; the open state is a `PlayerPrefs` display
   preference. It reports its screen rect to `SimulationHost.UiRect`, so

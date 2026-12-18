@@ -13,6 +13,7 @@
 //!   theomachy-headless --replay FILE [--map] [--regions] [--tribes] [--people]
 //!   theomachy-headless --bench [--seed N] [--ticks N] [--size N] [--ai-gods N]
 //!                      [--budget-us N]
+//!   theomachy-headless --domain-opening [any of the run options above]
 //!   theomachy-headless --species-trial [--seed N] [--ticks N] [--size N] [--seeds N]
 //!
 //! `--scripted` makes every god issue a few commands on a fixed schedule, so
@@ -34,6 +35,10 @@
 //! about 6 ms). Single slow ticks are reported but not failed on, since a
 //! shared CI runner can stall for a moment; a whole slow second can't hide.
 //!
+//! `--domain-opening` starts gods with no people (0.6.4): every tribe
+//! believes in no god until gods win believers through their creatures
+//! (with `--scripted`, each god chooses a domain and guides people).
+//!
 //! `--species-trial` is a balancing tool (`docs/SPECIES.md`), not a CI gate:
 //! each species alone with two tribes, then each pair side by side, over
 //! `--seeds` seeds (default 8, from `--seed`) for `--ticks` (default 20,000)
@@ -45,8 +50,8 @@ use std::time::{Duration, Instant};
 use theomachy_sim::rng::Rng;
 use theomachy_sim::{Archetype, Quirk, Trait};
 use theomachy_sim::{
-    Command, GameSetup, PlayerId, Replay, Session, SpeciesId, Terrain, Tribe, World, DOMAINS, SIM_VERSION,
-    SPECIES,
+    Command, GameSetup, Opening, PlayerId, Replay, Session, SpeciesId, Terrain, Tribe, World, DOMAINS,
+    SIM_VERSION, SPECIES,
 };
 
 /// How hearths are marked on the `--map`, by tribe id.
@@ -76,6 +81,7 @@ struct Options {
     budget_us: u64,
     species_trial: bool,
     seeds: u64,
+    domain_opening: bool,
 }
 
 fn main() {
@@ -92,7 +98,10 @@ fn main() {
 }
 
 fn run(opts: &Options) {
-    let setup = GameSetup::with_ai_gods(opts.seed, opts.size, opts.size, opts.ai_gods);
+    let mut setup = GameSetup::with_ai_gods(opts.seed, opts.size, opts.size, opts.ai_gods);
+    if opts.domain_opening {
+        setup.opening = Opening::Domains;
+    }
     let mut session = Session::new(setup);
     let world = session.world();
     println!(
@@ -172,9 +181,13 @@ fn issue_scripted_commands(session: &mut Session, rng: &mut Rng) {
         }
         if rng.chance(1, 2) {
             let world = session.world();
-            let believers: Vec<_> = world.villagers.iter().filter(|v| v.god == god).collect();
-            if !believers.is_empty() {
-                let v = believers[rng.below(believers.len() as u32) as usize];
+            // With no believers yet (the domain opening), anyone will do.
+            let mut people: Vec<_> = world.villagers.iter().filter(|v| v.god == god).collect();
+            if people.is_empty() {
+                people = world.villagers.iter().collect();
+            }
+            if !people.is_empty() {
+                let v = people[rng.below(people.len() as u32) as usize];
                 let (x, y) = (v.x + rng.below(13) as i32 - 6, v.y + rng.below(13) as i32 - 6);
                 session.submit(god, Command::Guide { person: v.id, x, y });
             }
@@ -701,6 +714,7 @@ fn parse_args() -> Options {
         budget_us: DEFAULT_BUDGET_US,
         species_trial: false,
         seeds: 8,
+        domain_opening: false,
     };
     let mut sized = false;
     let mut ticked = false;
@@ -725,6 +739,7 @@ fn parse_args() -> Options {
             "--bench" => opts.bench = true,
             "--budget-us" => opts.budget_us = number(),
             "--species-trial" => opts.species_trial = true,
+            "--domain-opening" => opts.domain_opening = true,
             "--seeds" => opts.seeds = number().max(1),
             "--scripted" => opts.scripted = true,
             "--map" => opts.show_map = true,

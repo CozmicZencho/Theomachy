@@ -66,8 +66,8 @@ fn sink(f: &mut u8, by: u32) {
 impl World {
     /// A finished prayer strengthens the one who prayed.
     pub(crate) fn prayed(&mut self, v: &mut crate::Villager) {
+        let Some(player) = self.players.get_mut(v.god.0 as usize) else { return }; // no god to pray to
         lift(&mut v.faith, PRAYER_LIFT as u32 + v.personality.get(Trait::Piety) / 40);
-        let player = &mut self.players[v.god.0 as usize];
         player.faith = (player.faith + crate::ai::PRAYER_FAITH).min(crate::MAX_FAITH);
     }
 
@@ -76,6 +76,15 @@ impl World {
         let v = &mut self.villagers[i];
         if v.god == by {
             lift(&mut v.faith, MIRACLE_LIFT as u32);
+            return;
+        }
+        if !v.god.is_god() {
+            // Someone who believes in nothing sees a god's power.
+            let p = &v.personality;
+            let open = p.get(Trait::Curiosity) + p.get(Trait::Piety);
+            if self.rng.chance(open, 300) {
+                self.convert(i, by);
+            }
             return;
         }
         // Another god's power, right in front of them.
@@ -87,7 +96,7 @@ impl World {
         }
     }
 
-    fn convert(&mut self, i: usize, to: PlayerId) {
+    pub(crate) fn convert(&mut self, i: usize, to: PlayerId) {
         let v = &mut self.villagers[i];
         v.god = to;
         v.faith = CONVERT_FAITH;
@@ -105,6 +114,9 @@ impl World {
     /// `speaker` talks to `listener` about their god.
     fn sway(&mut self, speaker: usize, listener: usize) {
         let s = &self.villagers[speaker];
+        if !s.god.is_god() {
+            return; // nobody to speak for
+        }
         let (god, conviction) = (s.god, s.faith as u32);
         let mut voice = conviction * (50 + s.personality.get(Trait::Sociability)) / 100;
         if s.personality.has(Quirk::SilverTongued) {
@@ -151,6 +163,9 @@ impl World {
     pub(crate) fn tend_faith(&mut self, census: &Census) {
         let mut income = vec![0u32; self.players.len()];
         for v in &mut self.villagers {
+            if !v.god.is_god() {
+                continue; // no faith to keep or lose
+            }
             let tribe = &self.tribes[v.tribe.0 as usize];
             let crowding = census.crowding.get(v.home.0 as usize).copied().unwrap_or(0);
             let starving =
@@ -185,7 +200,9 @@ impl World {
             let mut by_god = vec![0u32; self.players.len()];
             let mut residents = 0;
             for v in self.villagers.iter().filter(|v| v.tribe == id && v.home == s.region) {
-                by_god[v.god.0 as usize] += 1;
+                if let Some(n) = by_god.get_mut(v.god.0 as usize) {
+                    *n += 1;
+                }
                 residents += 1;
             }
             if residents < BREAKAWAY_MIN_PEOPLE {
@@ -298,7 +315,9 @@ impl World {
     pub fn believers(&self) -> Vec<u32> {
         let mut n = vec![0u32; self.players.len()];
         for v in &self.villagers {
-            n[v.god.0 as usize] += 1;
+            if let Some(c) = n.get_mut(v.god.0 as usize) {
+                *c += 1;
+            }
         }
         n
     }

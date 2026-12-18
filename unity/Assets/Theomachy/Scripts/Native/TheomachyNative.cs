@@ -461,7 +461,10 @@ namespace Theomachy.Native
     /// <summary>Raw entry points. Prefer the <see cref="NativeSim"/> wrapper.</summary>
     public static class TheomachyNative
     {
-        public const uint AbiVersion = 8;
+        public const uint AbiVersion = 9;
+
+        /// <summary>The god id of a person or tribe that believes in no god yet (the domain opening).</summary>
+        public const uint NoGod = 255;
 
         /// <summary>Region id stored for water tiles, which belong to no region.</summary>
         public const uint NoRegion = 0xFFFFFFFF;
@@ -508,6 +511,9 @@ namespace Theomachy.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr theo_sim_create_match(ulong seed, uint width, uint height, uint aiGods);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr theo_sim_create_match_opening(ulong seed, uint width, uint height, uint aiGods, byte opening);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void theo_sim_destroy(IntPtr sim);
@@ -627,11 +633,15 @@ namespace Theomachy.Native
         /// A new match: the local human plus <paramref name="aiGods"/> AI gods
         /// (at most 32 gods in all).
         /// </summary>
-        public NativeSim(ulong seed, int width, int height, int aiGods = 0)
-            : this(CheckAbi(() => TheomachyNative.theo_sim_create_match(
-                seed, (uint)width, (uint)height, (uint)Math.Max(0, aiGods))))
+        public NativeSim(ulong seed, int width, int height, int aiGods = 0, bool domainOpening = false)
+            : this(CheckAbi(() => TheomachyNative.theo_sim_create_match_opening(
+                seed, (uint)width, (uint)height, (uint)Math.Max(0, aiGods), domainOpening ? (byte)1 : (byte)0)))
         {
         }
+
+        /// <summary>"you", "no god" or "god N", for the HUD.</summary>
+        public static string GodName(uint god) =>
+            god == LocalPlayer ? "you" : god == TheomachyNative.NoGod ? "no god" : $"god {god}";
 
         NativeSim(IntPtr handle)
         {

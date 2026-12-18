@@ -187,8 +187,9 @@ impl World {
                 v.faith = (v.faith as u32 + FESTIVAL_LIFT).min(crate::faith::FAITH_MAX as u32) as u8;
             }
         }
-        let god = &mut self.players[patron.0 as usize];
-        god.faith = (god.faith + FESTIVAL_GOD_FAITH).min(crate::MAX_FAITH);
+        if let Some(god) = self.players.get_mut(patron.0 as usize) {
+            god.faith = (god.faith + FESTIVAL_GOD_FAITH).min(crate::MAX_FAITH);
+        }
         self.stats.festivals += 1;
     }
 
@@ -296,7 +297,7 @@ impl World {
 
     /// Two gods learn of each other.
     pub(crate) fn meet(&mut self, a: PlayerId, b: PlayerId) {
-        if a != b {
+        if a != b && a.is_god() && b.is_god() {
             self.players[a.0 as usize].known_gods |= 1u32 << b.0 as u32;
             self.players[b.0 as usize].known_gods |= 1u32 << a.0 as u32;
         }

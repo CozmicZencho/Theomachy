@@ -23,6 +23,8 @@ namespace Theomachy
         public int MapHeight;
         /// <summary>Rival gods (players 1 and up), each with its own tribe.</summary>
         public int AiGods;
+        /// <summary>Gods start with only a creature domain and no people (0.6.4).</summary>
+        public bool DomainOpening;
     }
 
     public static class GameFlow
@@ -56,6 +58,7 @@ namespace Theomachy
                 host.mapWidth = setup.MapWidth;
                 host.mapHeight = setup.MapHeight;
                 host.aiGods = setup.AiGods;
+                host.domainOpening = setup.DomainOpening;
             });
         }
 

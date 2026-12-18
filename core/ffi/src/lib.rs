@@ -20,12 +20,12 @@
 use theomachy_sim::domain::Finds;
 use theomachy_sim::dreams::Outcome;
 use theomachy_sim::{
-    Command, GameSetup, PlayerId, RegionId, Session, TribeId, DOMAINS, SIM_VERSION, SPECIES,
+    Command, GameSetup, Opening, PlayerId, RegionId, Session, TribeId, DOMAINS, SIM_VERSION, SPECIES,
 };
 
 /// Bumped whenever a signature or struct layout here changes. The C# side
 /// checks it at startup so a stale plugin binary fails with a clear message.
-pub const THEO_ABI_VERSION: u32 = 8;
+pub const THEO_ABI_VERSION: u32 = 9;
 
 pub struct TheoSim {
     session: Session,
@@ -173,7 +173,8 @@ pub struct TheoSpecies {
 pub struct TheoPerson {
     pub id: u32,
     pub tribe: u32,
-    /// The god they believe in (not always their tribe's).
+    /// The god they believe in (not always their tribe's); `THEO_NO_GOD`
+    /// for none.
     pub god: u8,
     /// How strongly, 0..=100.
     pub faith: u8,
@@ -237,7 +238,7 @@ pub struct TheoRegion {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TheoTribe {
     pub id: u32,
-    /// The god it follows.
+    /// The god it follows; `THEO_NO_GOD` (255) for none yet.
     pub patron: u32,
     pub species: u32,
     pub population: u32,
@@ -367,6 +368,26 @@ pub extern "C" fn theo_sim_create(seed: u64, width: u32, height: u32) -> *mut Th
 pub extern "C" fn theo_sim_create_match(seed: u64, width: u32, height: u32, ai_gods: u32) -> *mut TheoSim {
     TheoSim::boxed(Session::new(GameSetup::with_ai_gods(seed, width, height, ai_gods as usize)))
 }
+
+/// Like `theo_sim_create_match`, with an opening: 0 every god starts with
+/// a tribe, 1 gods start with only a creature domain to choose and no
+/// people (every tribe believes in no god, shown as god `THEO_NO_GOD`).
+/// Unknown values count as 0.
+#[no_mangle]
+pub extern "C" fn theo_sim_create_match_opening(
+    seed: u64,
+    width: u32,
+    height: u32,
+    ai_gods: u32,
+    opening: u8,
+) -> *mut TheoSim {
+    let mut setup = GameSetup::with_ai_gods(seed, width, height, ai_gods as usize);
+    setup.opening = if opening == 1 { Opening::Domains } else { Opening::Tribes };
+    TheoSim::boxed(Session::new(setup))
+}
+
+/// The god id a person or tribe has while believing in no god.
+pub const THEO_NO_GOD: u8 = u8::MAX;
 
 /// Destroys a world. Passing null is a no-op.
 #[no_mangle]
@@ -596,7 +617,7 @@ pub extern "C" fn theo_sim_copy_tribes(handle: *const TheoSim, out: *mut TheoTri
     for v in &world.villagers {
         let f = &mut faith[v.tribe.0 as usize];
         f.0 += 1;
-        if v.god == world.tribes[v.tribe.0 as usize].patron {
+        if v.god.is_god() && v.god == world.tribes[v.tribe.0 as usize].patron {
             f.1 += 1;
             f.2 += v.faith as u32;
         }
@@ -1100,6 +1121,14 @@ mod tests {
         assert_eq!(rejection.command, 5);
         assert_eq!(theo_sim_domain(d, 0), 2);
         theo_sim_destroy(d);
+
+        // The domain opening: nobody believes in any god yet.
+        let o = theo_sim_create_match_opening(5, 96, 96, 1, 1);
+        let mut tribes = vec![TheoTribe::default(); 2];
+        assert_eq!(theo_sim_copy_tribes(o, tribes.as_mut_ptr(), 2), 2);
+        assert_eq!((tribes[0].patron, tribes[1].patron), (THEO_NO_GOD as u32, THEO_NO_GOD as u32));
+        assert_eq!(theo_sim_believers(o, 0), 0);
+        theo_sim_destroy(o);
 
         let m = theo_sim_create_match(1, 32, 32, 50);
         theo_sim_get_stats(m, &mut stats);

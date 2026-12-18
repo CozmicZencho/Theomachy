@@ -26,6 +26,8 @@ namespace Theomachy.UI
         static readonly string[] RivalChoices = { "0", "1", "2", "3", "5", "7" };
         static readonly int[] RivalCounts = { 0, 1, 2, 3, 5, 7 };
         int _rivals = 1; // one rival: two tribes, each following its own god
+        int _opening; // 0 every god starts with a tribe, 1 only a creature domain
+        static readonly string[] OpeningChoices = { "Start with a tribe", "Start with only a domain" };
         string _message;
 
         void Update()
@@ -80,7 +82,7 @@ namespace Theomachy.UI
 
         void DrawNewGame()
         {
-            GUILayout.BeginArea(MenuGui.Column(440, 640));
+            GUILayout.BeginArea(MenuGui.Column(440, 740));
             GUILayout.Label("New World", MenuGui.Subtitle, GUILayout.Height(50));
             GUILayout.Space(16);
 
@@ -105,6 +107,11 @@ namespace Theomachy.UI
             GUILayout.Label("Rival gods: each god, you included, starts with a tribe that follows it.", MenuGui.Label);
             _rivals = GUILayout.Toolbar(_rivals, RivalChoices, MenuGui.Button, GUILayout.Height(40));
 
+            GUILayout.Space(16);
+            GUILayout.Label("Opening: with only a domain, nobody believes in you yet. Choose your creatures " +
+                            "(Faith and gods) and lead people to food to win a first believer.", MenuGui.Label);
+            _opening = GUILayout.Toolbar(_opening, OpeningChoices, MenuGui.Button, GUILayout.Height(40));
+
             GUILayout.Space(28);
             if (MenuGui.BigButton("Create World"))
             {
@@ -112,6 +119,7 @@ namespace Theomachy.UI
                 GameFlow.StartNewGame(new NewGameSetup
                 {
                     Seed = seed, MapWidth = tiles, MapHeight = tiles, AiGods = RivalCounts[_rivals],
+                    DomainOpening = _opening == 1,
                 });
             }
             GUILayout.Space(8);

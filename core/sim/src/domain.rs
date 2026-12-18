@@ -123,6 +123,12 @@ pub const GUIDE_LIFT: u32 = 10;
 pub const GUIDE_DOUBT: u8 = 5;
 /// Tiles around the place that count as "there".
 pub const GUIDE_RADIUS: i32 = 1;
+/// Someone who believes in no god and is fed by a creature comes to believe
+/// in its god with this percent chance, plus a quarter of their piety and
+/// curiosity, plus more if they were hungry; and starts with this faith.
+pub const FIRST_BELIEF_ODDS: u32 = 15;
+pub const FIRST_BELIEF_HUNGRY: u32 = 30;
+pub const FIRST_BELIEF_FAITH: u8 = 50;
 
 /// A creature leading someone: whose it is and where it is going.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +206,21 @@ impl World {
             if tribe.patron == g.god && tribe.image.is_none() {
                 tribe.image = domain.symbols.first().copied();
             }
+        } else if !v.god.is_god() {
+            // Someone who believed in nothing was fed by a god's creature:
+            // the way a god wins a first believer. The hungry, the pious
+            // and the curious are moved most.
+            let p = &v.personality;
+            let odds = FIRST_BELIEF_ODDS
+                + p.get(Trait::Piety) / 4
+                + p.get(Trait::Curiosity) / 4
+                + if hungry { FIRST_BELIEF_HUNGRY } else { 0 };
+            if self.rng.chance(odds.min(95), 100) {
+                v.god = g.god;
+                v.faith = FIRST_BELIEF_FAITH;
+                v.personality.learn(Quirk::Convert);
+                self.stats.conversions += 1;
+            }
         } else {
             // Another god's creature fed them: their faith wavers, and the
             // hungry and open-minded may turn.
@@ -250,7 +271,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, GameSetup, Input, PlayerId, RejectReason};
+    use crate::{Command, GameSetup, Input, PlayerId, RejectReason, TribeId};
 
     fn cmd(w: &World, seq: u32, command: Command) -> Input {
         Input { tick: w.tick, player: PlayerId(0), seq, command }
@@ -281,6 +302,45 @@ mod tests {
             }
             w.step(&[]);
         }
+    }
+
+    #[test]
+    fn a_god_with_only_a_domain_wins_a_first_believer_and_it_spreads() {
+        let mut setup = GameSetup::with_ai_gods(9, 64, 64, 1);
+        setup.opening = crate::Opening::Domains;
+        let mut w = World::from_setup(&setup);
+        assert!(w.tribes.iter().all(|t| t.patron == PlayerId::NONE));
+        assert!(w.villagers.iter().all(|v| v.god == PlayerId::NONE && v.faith == 0));
+        // No people of its own: creating a person on their land is refused.
+        let (hx, hy) = w.tribes[0].capital().unwrap().hearth;
+        let r = w.step(&[cmd(&w, 0, Command::SpawnVillager { x: hx, y: hy })]);
+        assert_eq!(r[0].reason, RejectReason::NotYourLand);
+        assert!(w.step(&[cmd(&w, 0, Command::ChooseDomain { domain: DomainId::BURROW.0 })]).is_empty());
+        // Lead hungry people of tribe 0 to grubs until one believes.
+        w.tribes[0].stockpile.food = 0;
+        for seq in 0..40 {
+            if w.villagers.iter().any(|v| v.god == PlayerId(0)) {
+                break;
+            }
+            let Some(v) =
+                w.villagers.iter().find(|v| v.tribe == TribeId(0) && v.task != Task::FollowCreature)
+            else {
+                break;
+            };
+            let (id, x, y) = (v.id, v.x + 1, v.y);
+            w.step(&[cmd(&w, seq, Command::Guide { person: id, x, y })]);
+            for _ in 0..30 {
+                w.step(&[]);
+            }
+        }
+        let first = w.believers()[0];
+        assert!(first >= 1, "no first believer");
+        assert!(w.players[0].known_gods == 0 || w.players[0].knows(PlayerId(1)));
+        // Word of mouth: left alone, belief spreads through talk.
+        for _ in 0..6_000 {
+            w.step(&[]);
+        }
+        assert!(w.believers()[0] > first, "belief never spread: {} -> {}", first, w.believers()[0]);
     }
 
     #[test]

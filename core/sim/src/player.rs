@@ -16,6 +16,17 @@ pub const MAX_PLAYERS: usize = 32;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PlayerId(pub u8);
 
+impl PlayerId {
+    /// No god: the god of people who believe in none yet, and the patron of
+    /// a tribe that follows none (the domain opening, 0.6.4). Never a seat.
+    pub const NONE: PlayerId = PlayerId(u8::MAX);
+
+    /// A real god's seat, not [`PlayerId::NONE`].
+    pub fn is_god(self) -> bool {
+        self != PlayerId::NONE
+    }
+}
+
 /// A pantheon: gods of one mythology allied together. Alliances are not in
 /// the rules yet, so every player's pantheon is `None`; the slot exists so
 /// adding them later is a rules change, not a data-model rewrite.
@@ -61,7 +72,7 @@ pub struct Player {
 
 impl Player {
     pub fn knows(&self, other: PlayerId) -> bool {
-        self.known_gods & (1u32 << other.0 as u32) != 0
+        other.is_god() && self.known_gods & (1u32 << other.0 as u32) != 0
     }
 }
 
@@ -74,12 +85,33 @@ pub struct GameSetup {
     pub height: u32,
     /// Seat `i` becomes `PlayerId(i)`. Clamped to `1..=MAX_PLAYERS` seats.
     pub players: Vec<PlayerSetup>,
+    /// How gods begin.
+    pub opening: Opening,
+}
+
+/// How a match begins.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Opening {
+    /// Every god starts with a tribe that follows it.
+    #[default]
+    Tribes = 0,
+    /// Gods start with no people at all. The tribes exist but believe in
+    /// no god; each god chooses a creature domain and must win a first
+    /// believer through its creatures, and belief spreads from there.
+    Domains = 1,
 }
 
 impl GameSetup {
     /// One human god, nobody else.
     pub fn single_player(seed: u64, width: u32, height: u32) -> Self {
-        Self { seed, width, height, players: vec![PlayerSetup { kind: PlayerKind::Human, species: None }] }
+        Self {
+            seed,
+            width,
+            height,
+            players: vec![PlayerSetup { kind: PlayerKind::Human, species: None }],
+            opening: Opening::Tribes,
+        }
     }
 
     /// One human (player 0) and `ai_gods` AI gods, up to [`MAX_PLAYERS`] in all.
