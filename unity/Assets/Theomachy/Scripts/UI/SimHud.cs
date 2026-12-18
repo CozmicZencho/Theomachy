@@ -206,7 +206,7 @@ namespace Theomachy.UI
             {
                 var t = _host.Tribes[i];
                 string who = t.Patron == NativeSim.LocalPlayer ? "yours" : $"god {t.Patron}";
-                string species = t.Species == 1 ? "Sauran" : "Human";
+                string species = SpeciesTable.Name(t.Species);
                 string swatch = $"<color=#{TribeColours.Hex(t.Id)}>■</color>";
                 if (t.Settlements == 0)
                 {
@@ -238,7 +238,7 @@ namespace Theomachy.UI
                 return;
             }
             var p = _host.Person;
-            string species = p.Species == 1 ? "Sauran" : "Human";
+            string species = SpeciesTable.Name(p.Species);
             string god = p.God == NativeSim.LocalPlayer ? "you" : $"god {p.God}";
             bool ownTribeGod = _host.TryGetTribe(p.Tribe, out var tribe) && tribe.Patron == p.God;
             string parents = p.ParentA == 0 ? "no parents (a founder, or made by a god)" : $"child of #{p.ParentA} and #{p.ParentB}";

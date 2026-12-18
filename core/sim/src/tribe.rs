@@ -16,6 +16,7 @@
 use crate::map::{Map, Resource};
 use crate::personality::{Personality, Quirk, Trait};
 use crate::region::RegionId;
+use crate::species;
 use crate::{
     house_cost, PlayerId, SpeciesId, Stockpile, World, EXPAND_AT_PERCENT, MIN_SETTLERS, SETTLE_FOOD_COST,
     SETTLE_WHIM, TRIBE_THINK_INTERVAL,
@@ -300,6 +301,7 @@ impl World {
         let missing = if s.wood >= s.stone { Resource::Stone } else { Resource::Wood };
         let lacking = (stuck && crowding < threshold && omen.is_none()).then_some(missing);
         let omen_at = omen.map(|o| self.map.regions[o.region.0 as usize].center);
+        let aff = self.tribes[id.0 as usize].species.traits().land.affinity;
         let mut best: Option<(i64, u32, std::cmp::Reverse<RegionId>)> = None;
         for r in candidates {
             let region = &self.map.regions[r.0 as usize];
@@ -311,8 +313,15 @@ impl World {
                 let (dx, dy) = ((region.center.0 - ox) as i64, (region.center.1 - oy) as i64);
                 -(dx * dx + dy * dy)
             });
-            let appeal =
-                (rich[0] + rich[1] + rich[2]) * 4 + region.land_tiles + self.rng.below(SETTLE_WHIM + 1);
+            // Each species weighs land by its own tastes (100 = 4 per
+            // resource tile and 1 per land tile).
+            let appeal = (rich[0] * aff[species::BERRIES]
+                + rich[1] * aff[species::FOREST]
+                + rich[2] * aff[species::HILLS])
+                * 4
+                / 100
+                + region.land_tiles * aff[species::OPEN_LAND] / 100
+                + self.rng.below(SETTLE_WHIM + 1);
             let key = (nearness, appeal, std::cmp::Reverse(r));
             if best.map_or(true, |k| key > k) {
                 best = Some(key);

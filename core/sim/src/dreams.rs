@@ -316,7 +316,7 @@ impl World {
 fn placeholder() -> crate::Villager {
     crate::Villager {
         id: 0,
-        species: crate::SpeciesId::HUMAN,
+        species: crate::SpeciesId::VARKATHI,
         tribe: TribeId(0),
         home: RegionId(0),
         x: 0,

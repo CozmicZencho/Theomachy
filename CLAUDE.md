@@ -113,7 +113,7 @@ plan, each minor's micro table, future ideas and pillars.
 | Version | Scope |
 | --- | --- |
 | 0.1 to 0.5 | Done: starter, multiplayer foundations, islands and regions, tribes, tribe and person AI (personalities, faith, raids, dream omens) |
-| **0.6** | **Next:** species biology v1 and six new species (`docs/SPECIES.md`), creature domains and the first-believer opening |
+| **0.6** | **Next:** species biology v1 and the seven starting species (no Humans) (`docs/SPECIES.md`), creature domains and the first-believer opening |
 | 0.7 | AI rival gods, gods-met panel, simple diplomacy |
 | 0.8 | World generation: continents, climate, ecosystems, disasters, the Old World |
 | 0.9 | Visual pass: terrain height, walking sprites, start of 2.5D |

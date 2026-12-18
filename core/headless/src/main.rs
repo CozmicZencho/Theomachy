@@ -39,7 +39,7 @@
 //! `--seeds` seeds (default 8, from `--seed`) for `--ticks` (default 20,000)
 //! with no input. It prints, per species, the average people, births,
 //! deaths, food per person and regions held at the end, and each species'
-//! population as a percent of Human's.
+//! population as a percent of the average species'.
 
 use std::time::{Duration, Instant};
 use theomachy_sim::rng::Rng;
@@ -194,8 +194,11 @@ struct SpeciesTally {
 fn trial(opts: &Options, seats: &[SpeciesId], tally: &mut [SpeciesTally]) {
     for k in 0..opts.seeds {
         let seed = opts.seed.wrapping_add(k);
-        let setup = GameSetup::with_ai_gods(seed, opts.size, opts.size, seats.len() - 1);
-        let mut world = World::from_setup_with_species(&setup, seats);
+        let mut setup = GameSetup::with_ai_gods(seed, opts.size, opts.size, seats.len() - 1);
+        for (seat, species) in setup.players.iter_mut().zip(seats) {
+            seat.species = Some(*species);
+        }
+        let mut world = World::from_setup(&setup);
         // Births and deaths per species, counted as people come and go.
         let mut born = vec![0u64; SPECIES.len()];
         let mut died = vec![0u64; SPECIES.len()];
@@ -248,9 +251,10 @@ fn print_trial(title: &str, tally: &[SpeciesTally]) {
     println!("{title}");
     println!(
         "  {:<8} {:>7} {:>7} {:>7} {:>9} {:>8} {:>9}",
-        "species", "people", "births", "deaths", "food/pp", "regions", "vs Human"
+        "species", "people", "births", "deaths", "food/pp", "regions", "vs mean"
     );
-    let human = tally[0].people.max(1) * 1_000 / tally[0].games.max(1);
+    let played: Vec<&SpeciesTally> = tally.iter().filter(|t| t.games > 0).collect();
+    let mean = played.iter().map(|t| t.people * 1_000 / t.games).sum::<u64>() / played.len().max(1) as u64;
     for (s, t) in tally.iter().enumerate() {
         if t.games == 0 {
             continue;
@@ -265,7 +269,7 @@ fn print_trial(title: &str, tally: &[SpeciesTally]) {
             t.deaths / g,
             t.food / t.people.max(1),
             t.regions / g,
-            per_game * 100 / human.max(1)
+            per_game * 100 / mean.max(1)
         );
     }
 }

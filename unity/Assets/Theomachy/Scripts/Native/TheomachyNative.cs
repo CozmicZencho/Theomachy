@@ -136,12 +136,68 @@ namespace Theomachy.Native
         public uint StepPermille;
         public Activity Activity;
         public Carrying Carrying;
-        /// <summary>Species id (0 human, 1 sauran). Pick a model by it; use a placeholder if none.</summary>
+        /// <summary>Species id; see <see cref="SpeciesTable"/> for its name and placeholder tint.</summary>
         public byte Species;
         /// <summary>Why they are walking or what they are doing.</summary>
         public PersonTask Task;
         /// <summary>The tribe this villager belongs to.</summary>
         public uint Tribe;
+    }
+
+    /// <summary>One species, for display (theo_species_info).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TheoSpecies
+    {
+        /// <summary>UTF-8 name, padded with zero bytes.</summary>
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
+        public byte[] Name;
+        /// <summary>Placeholder colour, 0xRRGGBB, until the species has art.</summary>
+        public uint Tint;
+        public uint MinLifespan;
+        public uint LifespanSpread;
+        public uint AdultAge;
+        public uint PerHouse;
+        public uint Speed;
+        public uint CrowdTolerance;
+    }
+
+    /// <summary>
+    /// Species names and tints, read once from the plugin so the UI never
+    /// hard-codes species.
+    /// </summary>
+    public static class SpeciesTable
+    {
+        static string[] _names;
+        static uint[] _tints;
+
+        static void Load()
+        {
+            if (_names != null) return;
+            uint count = TheomachyNative.theo_species_count();
+            _names = new string[count];
+            _tints = new uint[count];
+            for (uint i = 0; i < count; i++)
+            {
+                if (TheomachyNative.theo_species_info(i, out var info) == 0) continue;
+                int len = Array.IndexOf(info.Name, (byte)0);
+                if (len < 0) len = info.Name.Length;
+                _names[i] = System.Text.Encoding.UTF8.GetString(info.Name, 0, len);
+                _tints[i] = info.Tint;
+            }
+        }
+
+        public static string Name(uint id)
+        {
+            Load();
+            return id < _names.Length && _names[id] != null ? _names[id] : $"species {id}";
+        }
+
+        /// <summary>0xRRGGBB; grey for an unknown id.</summary>
+        public static uint Tint(uint id)
+        {
+            Load();
+            return id < _tints.Length ? _tints[id] : 0x808080;
+        }
     }
 
     /// <summary>Everything about one person, for the person card.</summary>
@@ -342,7 +398,7 @@ namespace Theomachy.Native
     /// <summary>Raw entry points. Prefer the <see cref="NativeSim"/> wrapper.</summary>
     public static class TheomachyNative
     {
-        public const uint AbiVersion = 6;
+        public const uint AbiVersion = 7;
 
         /// <summary>Region id stored for water tiles, which belong to no region.</summary>
         public const uint NoRegion = 0xFFFFFFFF;
@@ -359,6 +415,12 @@ namespace Theomachy.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern uint theo_sim_version();
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_species_count();
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_species_info(uint id, out TheoSpecies info);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr theo_sim_create(ulong seed, uint width, uint height);

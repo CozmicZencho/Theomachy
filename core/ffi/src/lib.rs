@@ -18,11 +18,11 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use theomachy_sim::dreams::Outcome;
-use theomachy_sim::{Command, GameSetup, PlayerId, RegionId, Session, TribeId, SIM_VERSION};
+use theomachy_sim::{Command, GameSetup, PlayerId, RegionId, Session, TribeId, SIM_VERSION, SPECIES};
 
 /// Bumped whenever a signature or struct layout here changes. The C# side
 /// checks it at startup so a stale plugin binary fails with a clear message.
-pub const THEO_ABI_VERSION: u32 = 6;
+pub const THEO_ABI_VERSION: u32 = 7;
 
 pub struct TheoSim {
     session: Session,
@@ -107,14 +107,35 @@ pub struct TheoVillager {
     pub activity: u8,
     /// 0 nothing, 1 food, 2 wood, 3 stone.
     pub carrying: u8,
-    /// Species id (0 human, 1 sauran). Pick a model by it; use a
-    /// placeholder if none.
+    /// Species id; `theo_species_info` gives its name and placeholder tint.
     pub species: u8,
     /// Why they are walking or what they are doing: 0 gathering, 1 resting,
     /// 2 praying, 3 talking, 4 visiting, 5 exploring, 6 checking a dream.
     pub task: u8,
     /// The tribe this villager belongs to.
     pub tribe: u32,
+}
+
+/// One species, for display (`theo_species_info`). Read it from the table
+/// rather than hard-coding species in Unity.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TheoSpecies {
+    /// Name, UTF-8, padded with zero bytes (always at least one).
+    pub name: [u8; 16],
+    /// Placeholder colour, 0xRRGGBB, until the species has art.
+    pub tint: u32,
+    /// Lifespan in ticks: the shortest, and the most added at random.
+    pub min_lifespan: u32,
+    pub lifespan_spread: u32,
+    /// Age in ticks from which they can be parents.
+    pub adult_age: u32,
+    /// People a house holds.
+    pub per_house: u32,
+    /// Walking speed, percent of the reference body.
+    pub speed: u32,
+    /// People per 100 land tiles before a region feels crowded.
+    pub crowd_tolerance: u32,
 }
 
 /// Everything about one person, for the person card. `theo_sim_person`.
@@ -263,6 +284,39 @@ fn sim_mut<'a>(handle: *mut TheoSim) -> Option<&'a mut TheoSim> {
 #[no_mangle]
 pub extern "C" fn theo_abi_version() -> u32 {
     THEO_ABI_VERSION
+}
+
+/// How many species exist. Ids run from 0 to this, less one.
+#[no_mangle]
+pub extern "C" fn theo_species_count() -> u32 {
+    SPECIES.len() as u32
+}
+
+/// Writes species `id` into `out`. Returns 1, or 0 (writing nothing) for an
+/// unknown id or a null `out`.
+#[no_mangle]
+pub extern "C" fn theo_species_info(id: u32, out: *mut TheoSpecies) -> u32 {
+    let Some(t) = SPECIES.get(id as usize) else { return 0 };
+    if out.is_null() {
+        return 0;
+    }
+    let mut name = [0u8; 16];
+    let bytes = t.name.as_bytes();
+    let n = bytes.len().min(name.len() - 1);
+    name[..n].copy_from_slice(&bytes[..n]);
+    let info = TheoSpecies {
+        name,
+        tint: t.tint,
+        min_lifespan: t.life.min_lifespan,
+        lifespan_spread: t.life.lifespan_spread,
+        adult_age: t.life.adult_age,
+        per_house: t.body.per_house,
+        speed: t.body.speed,
+        crowd_tolerance: t.body.crowd_tolerance,
+    };
+    // SAFETY: out is non-null and points to a TheoSpecies the caller owns.
+    unsafe { out.write(info) };
+    1
 }
 
 /// The rules version. Saves and replays from another version are refused.
@@ -811,6 +865,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<TheoTribe>(), 80);
         assert_eq!(std::mem::size_of::<TheoPerson>(), 68);
         assert_eq!(std::mem::size_of::<TheoSettlement>(), 16);
+        assert_eq!(std::mem::size_of::<TheoSpecies>(), 44);
     }
 
     #[test]
@@ -921,6 +976,14 @@ mod tests {
 
         theo_sim_destroy(loaded);
         theo_sim_destroy(h);
+
+        // Species info: every id answers, names are zero-terminated.
+        assert_eq!(theo_species_count(), 7);
+        let mut info = TheoSpecies::default();
+        assert_eq!(theo_species_info(1, &mut info), 1);
+        assert_eq!(&info.name[..7], b"Sauran\0");
+        assert_eq!(theo_species_info(7, &mut info), 0);
+        assert_eq!(theo_species_info(0, std::ptr::null_mut()), 0);
 
         let m = theo_sim_create_match(1, 32, 32, 50);
         theo_sim_get_stats(m, &mut stats);

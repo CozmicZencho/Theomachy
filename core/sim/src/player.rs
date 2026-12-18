@@ -5,6 +5,7 @@
 //! a god does arrives as an [`Input`](crate::Input) stamped with that id, so a
 //! single-player game is just a match with one human in it.
 
+use crate::SpeciesId;
 use serde::{Deserialize, Serialize};
 
 /// Most gods in one match.
@@ -35,6 +36,9 @@ pub enum PlayerKind {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerSetup {
     pub kind: PlayerKind,
+    /// The species of this god's starting tribe; `None` takes the species
+    /// in turn by seat (seat `i` gets species `i % SPECIES.len()`).
+    pub species: Option<SpeciesId>,
 }
 
 /// Per-god state. Faith, powers and knowledge will live here as they arrive.
@@ -73,14 +77,14 @@ pub struct GameSetup {
 impl GameSetup {
     /// One human god, nobody else.
     pub fn single_player(seed: u64, width: u32, height: u32) -> Self {
-        Self { seed, width, height, players: vec![PlayerSetup { kind: PlayerKind::Human }] }
+        Self { seed, width, height, players: vec![PlayerSetup { kind: PlayerKind::Human, species: None }] }
     }
 
     /// One human (player 0) and `ai_gods` AI gods, up to [`MAX_PLAYERS`] in all.
     pub fn with_ai_gods(seed: u64, width: u32, height: u32, ai_gods: usize) -> Self {
         let mut setup = Self::single_player(seed, width, height);
         let ai = ai_gods.min(MAX_PLAYERS - 1);
-        setup.players.extend(std::iter::repeat(PlayerSetup { kind: PlayerKind::Ai }).take(ai));
+        setup.players.extend(std::iter::repeat(PlayerSetup { kind: PlayerKind::Ai, species: None }).take(ai));
         setup
     }
 
