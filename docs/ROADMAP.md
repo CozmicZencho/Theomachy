@@ -70,7 +70,7 @@ Each pre-1.0 minor version is one playable, tested step:
 | **0.2** | Phase 0, multiplayer foundations: players and an empty pantheon slot per god, stamped commands, `Session` owning the clock, validation in the sim, replays, `SIM_VERSION`, one overflow behaviour. | Done: a Unity replay reproduced its final hash in headless, and CI plays the golden replay on Windows, macOS and Linux. |
 | **0.3** (done) | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
 | **0.4** (in progress) | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). Tribes decide on their own when and where to settle new regions; gods only influence them (omens). The overpopulated modifier arrives here, per region. A second species. | Two tribes on one map, each following a different god, with ownership shown in Unity. |
-| **0.5** | Milestone 3a, tribe AI: tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. Fights are simple raids; real war comes in 0.11. Villager personalities and per-person faith spread by word of mouth, with conversion to rival gods and settlements breaking away (see Future ideas). | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
+| **0.5** | Milestone 3a, tribe AI (after the CI performance benchmark, below): tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. Fights are simple raids; real war comes in 0.11. Villager personalities and per-person faith spread by word of mouth, with conversion to rival gods and settlements breaking away (see Future ideas). | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
 | **0.6** | Milestone 3b, AI rival gods: AI gods issue the same `Command`s a human does. First real versus game: you against AI gods. Gods-met panel and simple god diplomacy (talk, agree on enemies or non-interference). The opening: each god chooses a creature domain and wins its first believer through cheap creature miracles (see Future ideas). Also an in-process lockstep test: two `Session`s fed the same inputs stay hash-identical. | You can play and finish a match against 3 or more AI gods. |
 | **0.7** | Milestone 4, full world generation: continents (each a mainland plus its nearby islands, sharing a climate and geography), climate, biomes, rivers, chunked generation, the background simulation tier. | A 32-god-sized world generates identically on every OS and keeps up at speed 5 within the performance budget. |
 | **0.8** | Milestone 5, city building: villages grow into towns and cities, with buildings, districts, roads and specialised jobs, placed by the tribes themselves; gods steer them through visions (see Future ideas). | A tribe left alone for 50,000 ticks grows a town with several kinds of buildings, shown in Unity. |
@@ -117,6 +117,22 @@ system is built and balanced with AI gods using it from the start.
 | **0.4.4** | Tribes in Unity: ABI 5 exports tribes, region owners and each villager's tribe; a Tribes map view (the default; R cycles tribes, regions, islands, terrain), hearth markers and villagers in tribe colours, Saurans drawn as diamonds, a tribe panel in the HUD, O sends an omen, and the new-game screen picks how many rival gods (default 1). Gods meet through their believers: `Player::known_gods`, groundwork for the gods-met panel. | Done |
 | **0.4.5** | Faith: every god has faith (starts at 100, at most 1,000) that pays for its powers (bless 10, create 25, omen 15), refilled every 100 ticks by its believers' prayers (1, plus 1 per 5 believers). A power the god can't afford is refused (`NotEnoughFaith`) with nothing spent. The economy the creature-domain opening (see Future ideas) will build on. | Done |
 | **0.4.6** | Check in the Unity 6.7 editor: two tribes following different gods, ownership shown, a replay saved in Unity matches in headless. That meets the 0.4 "done when". | Next (Cozmic) |
+
+### Before 0.5: a performance benchmark in CI
+
+0.5 puts real decision making into every tribe and person, so a
+large-world benchmark comes first and runs in CI:
+
+- `headless` gains a benchmark mode: the largest map (512x512) with 32
+  gods and their tribes, run for a fixed number of ticks, reporting
+  ms/tick (mean and worst). CI runs it in release and fails when it goes
+  over the budget for speed 5 (160 ticks/s, about 6 ms/tick on the
+  runner), so a slow change shows up in its own PR.
+- NPC AI is built to fit that budget: **staggered thinking** (each tribe
+  and person decides on its own slot of ticks, not all on one tick, as
+  tribes already take turns every 100 ticks) and **integer utility
+  scores** (each option scored with integer weights, ties broken by id),
+  which keep it deterministic and cheap.
 
 ### Design notes for 0.3 and 0.4
 
