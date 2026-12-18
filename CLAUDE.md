@@ -61,13 +61,15 @@ cargo clippy --all-targets -- -D warnings    # CI runs this on latest stable
 cargo fmt --check                            # CI runs this
 cargo run --release -p theomachy-headless -- --seed 7 --ticks 20000 --map
 cargo run --release -p theomachy-headless -- --replay core/replays/golden.threplay
+cargo run --release -p theomachy-headless -- --bench   # performance budget (CI)
 scripts/build-native.sh                      # build the plugin into unity/Assets/Plugins (macOS/Linux)
 scripts\build-native.ps1                     # same on Windows
 ```
 
 CI (`.github/workflows/rust.yml`) runs fmt, clippy and tests, then builds the
 plugin and plays the golden replay on Windows, macOS (Intel and Apple
-Silicon) and Linux, failing if any hash differs. There is no Unity CI, so Unity changes
+Silicon) and Linux, failing if any hash differs, and runs the `--bench`
+performance budget. There is no Unity CI, so Unity changes
 must be checked in the editor.
 
 ## Unity

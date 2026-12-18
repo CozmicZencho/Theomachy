@@ -6,6 +6,8 @@
 use crate::region::{Region, RegionId};
 use crate::rng::hash2;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::collections::VecDeque;
 
 /// What a tile is. The numeric values are part of the C ABI: Unity reads
 /// them as bytes, so do not reorder.
@@ -95,6 +97,23 @@ pub struct Map {
     pub regions: Vec<Region>,
     /// The region of each tile, row by row; `RegionId::NONE` for water.
     pub tile_region: Vec<RegionId>,
+    /// Reused working memory for [`Map::find_path`], so a search costs what
+    /// it explores instead of clearing a map-sized buffer every time. Not
+    /// game state: never saved or hashed, and a fresh one gives the same
+    /// paths.
+    #[serde(skip)]
+    search: RefCell<Search>,
+}
+
+/// Working memory for path searches. A tile's `came_from` entry is valid
+/// only when its `seen` stamp equals the current search's `stamp`, so
+/// starting a new search is one increment, not a clear.
+#[derive(Clone, Debug, Default)]
+struct Search {
+    came_from: Vec<u32>,
+    seen: Vec<u32>,
+    stamp: u32,
+    queue: VecDeque<(i32, i32)>,
 }
 
 impl Map {
@@ -121,6 +140,7 @@ impl Map {
             tile_island: Vec::new(),
             regions: Vec::new(),
             tile_region: Vec::new(),
+            search: RefCell::default(),
         };
         // Islands and regions are labelled over the whole map once its
         // terrain exists. Chunked generation (0.7) will need them derived
@@ -255,30 +275,45 @@ impl Map {
         if is_goal(start.0, start.1, start_tile) {
             return Some(Vec::new());
         }
-        const UNSEEN: u32 = u32::MAX;
-        let mut came_from = vec![UNSEEN; self.tiles.len()];
+        let mut guard = self.search.borrow_mut();
+        let search = &mut *guard;
+        if search.seen.len() != self.tiles.len() {
+            search.came_from = vec![0; self.tiles.len()];
+            search.seen = vec![0; self.tiles.len()];
+            search.stamp = 0;
+        }
+        search.stamp = search.stamp.wrapping_add(1);
+        if search.stamp == 0 {
+            // Wrapped after 4 billion searches: old stamps could look fresh.
+            search.seen.fill(0);
+            search.stamp = 1;
+        }
+        let stamp = search.stamp;
         let start_i = self.index(start.0, start.1);
-        came_from[start_i] = start_i as u32;
-        let mut queue = std::collections::VecDeque::from([start]);
-        while let Some((x, y)) = queue.pop_front() {
+        search.seen[start_i] = stamp;
+        search.came_from[start_i] = start_i as u32;
+        search.queue.clear();
+        search.queue.push_back(start);
+        while let Some((x, y)) = search.queue.pop_front() {
             for (dx, dy) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
                 let (nx, ny) = (x + dx, y + dy);
                 let Some(tile) = self.get(nx, ny) else { continue };
                 let ni = self.index(nx, ny);
-                if came_from[ni] != UNSEEN || !tile.terrain.walkable() {
+                if search.seen[ni] == stamp || !tile.terrain.walkable() {
                     continue;
                 }
-                came_from[ni] = self.index(x, y) as u32;
+                search.seen[ni] = stamp;
+                search.came_from[ni] = self.index(x, y) as u32;
                 if is_goal(nx, ny, tile) {
                     let mut path = Vec::new();
                     let mut i = ni;
                     while i != start_i {
                         path.push(((i as u32 % self.width) as i32, (i as u32 / self.width) as i32));
-                        i = came_from[i] as usize;
+                        i = search.came_from[i] as usize;
                     }
                     return Some(path);
                 }
-                queue.push_back((nx, ny));
+                search.queue.push_back((nx, ny));
             }
         }
         None
@@ -423,6 +458,18 @@ mod tests {
         assert_eq!(path.first(), Some(&(12, 2)));
         assert!(path.contains(&(8, 15)), "must use the gap");
         assert!(path.iter().all(|&(x, y)| m.get(x, y).unwrap().terrain.walkable()));
+    }
+
+    #[test]
+    fn reused_search_memory_gives_the_same_paths() {
+        let used = Map::generate(12345, 64, 64);
+        let goal = |_: i32, _: i32, t: &Tile| t.terrain == Terrain::Hills;
+        // Many searches through one map's scratch, each checked against a
+        // freshly loaded copy (whose scratch starts empty).
+        for (x, y) in [(10, 10), (30, 30), (50, 20), (20, 50), (10, 10)] {
+            let fresh: Map = postcard::from_bytes(&postcard::to_allocvec(&used).unwrap()).unwrap();
+            assert_eq!(used.find_path((x, y), goal), fresh.find_path((x, y), goal));
+        }
     }
 
     #[test]

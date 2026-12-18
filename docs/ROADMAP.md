@@ -118,16 +118,31 @@ system is built and balanced with AI gods using it from the start.
 | **0.4.5** | Faith: every god has faith (starts at 100, at most 1,000) that pays for its powers (bless 10, create 25, omen 15), refilled every 100 ticks by its believers' prayers (1, plus 1 per 5 believers). A power the god can't afford is refused (`NotEnoughFaith`) with nothing spent. The economy the creature-domain opening (see Future ideas) will build on. | Done |
 | **0.4.6** | Check in the Unity 6.7 editor: two tribes following different gods, ownership shown, a replay saved in Unity matches in headless. That meets the 0.4 "done when". Also a collapsible HUD side panel with folding sections. | Done (Dec 17 2026: two tribes of different gods with their land shown in Unity) |
 
+### 0.5 in micro versions
+
+| Micro | Scope | State |
+| --- | --- | --- |
+| **0.5.1** | The performance benchmark in CI (below): `headless --bench`, 512x512 with 32 gods for 10,000 ticks, failing over 6 ms/tick (mean, or the slowest 160-tick second). Path searches reuse their working memory instead of clearing a map-sized buffer, and tribes count region resources once per round, about 10x faster on the largest map. | Done |
+| **0.5.2** | Personalities: every person has integer traits (loyalty, ambition, piety, sociability, boldness, diligence, curiosity, temper). Inherited from two parents with mutation; each species leans toward some traits (overlapping ranges); rare innate quirks; learned quirks gained from life (hunger, sickness, miracles, loss, being heard). Named archetypes (traitorous, opportunist, zealot...) are read from trait mixes. | Planned |
+| **0.5.3** | Utility AI for people: each idle person scores its options (gather food, wood or stone, rest, pray, wander to talk) with integer weights from its traits and needs; ties broken by id. Staggered thinking: each person and tribe decides on its own slot of ticks. | Planned |
+| **0.5.4** | Per-person faith: devotion to a god that rises with prayer and miracles and falls when the god stays silent through hunger. Word of mouth between neighbours and across tribe borders; a discontented, disloyal person can convert to a rival god; a settlement with most of its people turned breaks away, joining that god's tribe next door or founding a new tribe. | Planned |
+| **0.5.5** | Tribe decisions by utility: expand, store food, worship (a festival that lifts faith) and raid a neighbour of another god for food, with simple raid outcomes from numbers and boldness. | Planned |
+| **0.5.6** | Dream omens: a god sends one sleeping person a dream of a symbol, a real place and a meaning; the dreamer tells others and some go to check. A true dream lifts faith and fixes the symbol as the tribe's image of the god; a false one costs trust. | Planned |
+| **0.5.7** | Unity: ABI for traits, faith and dreams; a person card on click (traits, quirks, faith), tribe panel with faith split and raids, and a dream picker. | Planned |
+| **0.5.8** | Check in the Unity 6.7 editor, and a 20,000-tick headless run over several seeds shows tribes growing and clashing with no player input. That meets the 0.5 "done when". | Planned |
+
 ### Before 0.5: a performance benchmark in CI
 
 0.5 puts real decision making into every tribe and person, so a
 large-world benchmark comes first and runs in CI:
 
-- `headless` gains a benchmark mode: the largest map (512x512) with 32
-  gods and their tribes, run for a fixed number of ticks, reporting
-  ms/tick (mean and worst). CI runs it in release and fails when it goes
-  over the budget for speed 5 (160 ticks/s, about 6 ms/tick on the
-  runner), so a slow change shows up in its own PR.
+- `headless --bench` (built in 0.5.1): the largest map (512x512) with 32
+  gods and their tribes, run for 10,000 ticks, reporting ms/tick (mean,
+  p99, worst, and the slowest 160-tick second). CI runs it in release and
+  fails when the mean or the slowest second goes over the budget for
+  speed 5 (160 ticks/s, 6 ms/tick), so a slow change shows up in its own
+  PR. Single slow ticks are reported but not failed on, since a shared
+  runner can stall for a moment.
 - NPC AI is built to fit that budget: **staggered thinking** (each tribe
   and person decides on its own slot of ticks, not all on one tick, as
   tribes already take turns every 100 ticks) and **integer utility
