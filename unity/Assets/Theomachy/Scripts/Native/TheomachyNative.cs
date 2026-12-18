@@ -31,6 +31,19 @@ namespace Theomachy.Native
         public uint TribeCount;
         /// <summary>Deaths from sickness in overcrowded regions.</summary>
         public uint CrowdingDeaths;
+        /// <summary>People who turned to another god since the game began.</summary>
+        public uint Conversions;
+        /// <summary>Settlements that broke away to follow another god.</summary>
+        public uint Breakaways;
+        public uint Festivals;
+        public uint Raids;
+        /// <summary>Deaths in raids, on both sides.</summary>
+        public uint RaidDeaths;
+        /// <summary>Dreams people checked and found true, or false.</summary>
+        public uint DreamsTrue;
+        public uint DreamsFalse;
+        /// <summary>People who believe in the local god, wherever they live.</summary>
+        public uint LocalBelievers;
         public byte Speed;
         public byte Paused;
         byte _r0, _r1, _r2, _r3, _r4, _r5;
@@ -48,9 +61,11 @@ namespace Theomachy.Native
         TooLate = 6,
         NoFollowers = 7,
         NotEnoughFaith = 8,
+        NoSuchPerson = 9,
+        UnknownDream = 10,
     }
 
-    public enum CommandKind : byte { SpawnVillager = 1, Bless = 2, Omen = 3 }
+    public enum CommandKind : byte { SpawnVillager = 1, Bless = 2, Omen = 3, Dream = 4 }
 
     /// <summary>A command the sim refused, and why.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -76,12 +91,34 @@ namespace Theomachy.Native
                 case RejectReason.TooLate: return "command arrived too late";
                 case RejectReason.NoFollowers: return "no tribe follows you";
                 case RejectReason.NotEnoughFaith: return "not enough faith";
+                case RejectReason.NoSuchPerson: return "that person is gone";
+                case RejectReason.UnknownDream: return "no such dream";
                 default: return "refused";
             }
         }
     }
 
-    public enum Activity : byte { Idle = 0, Walking = 1, Gathering = 2, Returning = 3 }
+    public enum Activity : byte { Idle = 0, Walking = 1, Gathering = 2, Returning = 3, Resting = 4, Praying = 5, Talking = 6 }
+
+    /// <summary>Why a person is walking, or what they will do when they arrive.</summary>
+    public enum PersonTask : byte { Gather = 0, Rest = 1, Pray = 2, Talk = 3, Visit = 4, Explore = 5, CheckDream = 6 }
+
+    /// <summary>The creature a god appears as in a dream.</summary>
+    public enum DreamSymbol : byte { Wolf = 0, Heron = 1, Serpent = 2, Stag = 3, Owl = 4, Bear = 5, Salmon = 6, Beetle = 7 }
+
+    /// <summary>What a dream says about its place.</summary>
+    public enum DreamMeaning : byte { Food = 0, Settle = 1, Danger = 2 }
+
+    public enum DreamState : byte { None = 0, BeingChecked = 1, True = 2, False = 3, NeverChecked = 4 }
+
+    public enum RaidState : byte { None = 0, Won = 1, Lost = 2 }
+
+    /// <summary>The named character a person's traits read as. Labels only; the sim reads the traits.</summary>
+    public enum Archetype : byte
+    {
+        Ordinary = 0, Traitorous = 1, Opportunist = 2, Zealot = 3, Firebrand = 4, Mystic = 5, Gossip = 6,
+        Loner = 7, Toiler = 8, Timid = 9, Steadfast = 10, Seeker = 11, Skeptic = 12,
+    }
 
     public enum Carrying : byte { Nothing = 0, Food = 1, Wood = 2, Stone = 3 }
 
@@ -101,9 +138,121 @@ namespace Theomachy.Native
         public Carrying Carrying;
         /// <summary>Species id (0 human, 1 sauran). Pick a model by it; use a placeholder if none.</summary>
         public byte Species;
-        byte _r0;
+        /// <summary>Why they are walking or what they are doing.</summary>
+        public PersonTask Task;
         /// <summary>The tribe this villager belongs to.</summary>
         public uint Tribe;
+    }
+
+    /// <summary>Everything about one person, for the person card.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TheoPerson
+    {
+        public uint Id;
+        public uint Tribe;
+        /// <summary>The god they believe in (not always their tribe's).</summary>
+        public byte God;
+        /// <summary>How strongly, 0..100.</summary>
+        public byte Faith;
+        public byte Species;
+        public Archetype Archetype;
+        // Current traits, 0..100, in PersonText.TraitNames order (read with Trait(i)),
+        // then the traits they were born with (NatureOf(i)), which their children inherit.
+        // Plain fields rather than a fixed buffer, so no unsafe code is needed.
+        byte _t0, _t1, _t2, _t3, _t4, _t5, _t6, _t7;
+        byte _n0, _n1, _n2, _n3, _n4, _n5, _n6, _n7;
+        /// <summary>One bit per quirk, in <see cref="PersonText.QuirkNames"/> order.</summary>
+        public uint Quirks;
+        public uint Age;
+        public uint Lifespan;
+        public uint ParentA;
+        public uint ParentB;
+        /// <summary>Eats at 150, starves at 600.</summary>
+        public ushort Hunger;
+        /// <summary>Needs, 0..1000.</summary>
+        public ushort Fatigue;
+        public ushort Loneliness;
+        public ushort PrayUrge;
+        public Activity Activity;
+        public PersonTask Task;
+        byte _r0, _r1;
+        public int X;
+        public int Y;
+
+        /// <summary>Current trait <paramref name="i"/>, 0..100, in <see cref="PersonText.TraitNames"/> order.</summary>
+        public int Trait(int i)
+        {
+            switch (i)
+            {
+                case 0: return _t0;
+                case 1: return _t1;
+                case 2: return _t2;
+                case 3: return _t3;
+                case 4: return _t4;
+                case 5: return _t5;
+                case 6: return _t6;
+                case 7: return _t7;
+                default: return 0;
+            }
+        }
+
+        /// <summary>Inborn trait <paramref name="i"/>: what they were born with.</summary>
+        public int NatureOf(int i)
+        {
+            switch (i)
+            {
+                case 0: return _n0;
+                case 1: return _n1;
+                case 2: return _n2;
+                case 3: return _n3;
+                case 4: return _n4;
+                case 5: return _n5;
+                case 6: return _n6;
+                case 7: return _n7;
+                default: return 0;
+            }
+        }
+        public bool HasQuirk(int bit) => (Quirks & (1u << bit)) != 0;
+    }
+
+    /// <summary>Names for what the sim sends as numbers. Display only.</summary>
+    public static class PersonText
+    {
+        public static readonly string[] TraitNames =
+            { "Loyalty", "Ambition", "Piety", "Sociability", "Boldness", "Diligence", "Curiosity", "Temper" };
+
+        public static readonly string[] QuirkNames =
+        {
+            "Tireless", "Long-lived", "Silver-tongued", "Iron-willed", "Visionary", "Godmade", "Famine-scarred",
+            "Miracle-touched", "Plague survivor", "Bereaved", "Wanderer", "Convert", "Veteran", "Raided",
+            "Dream witness",
+        };
+
+        /// <summary>The first five quirks are inborn (rare, can be inherited); the rest are learned from life.</summary>
+        public const int InnateQuirks = 5;
+
+        public static string Task(PersonTask task, Activity activity)
+        {
+            switch (activity)
+            {
+                case Activity.Gathering: return "gathering";
+                case Activity.Returning: return "carrying a load home";
+                case Activity.Resting: return "resting at the hearth";
+                case Activity.Praying: return "praying";
+                case Activity.Talking: return task == PersonTask.Visit ? "talking with strangers" : "talking at the hearth";
+            }
+            switch (task)
+            {
+                case PersonTask.Gather: return activity == Activity.Walking ? "going to work" : "idle";
+                case PersonTask.Rest: return "going home to rest";
+                case PersonTask.Pray: return "going to pray";
+                case PersonTask.Talk: return "going to talk";
+                case PersonTask.Visit: return "visiting a neighbouring tribe";
+                case PersonTask.Explore: return activity == Activity.Walking ? "exploring" : "idle";
+                case PersonTask.CheckDream: return "going to see if a dream was true";
+                default: return "idle";
+            }
+        }
     }
 
     /// <summary>
@@ -155,6 +304,29 @@ namespace Theomachy.Native
         byte _r0;
         /// <summary>The region the omen points at, or <see cref="TheomachyNative.NoRegion"/>.</summary>
         public uint OmenRegion;
+        /// <summary>Mean faith of its people in its patron (unbelievers count 0).</summary>
+        public byte MeanFaith;
+        /// <summary>Percent of its people who still follow its patron.</summary>
+        public byte LoyalPercent;
+        /// <summary>How it pictures its god: 0 not yet, else (byte)DreamSymbol + 1.</summary>
+        public byte Image;
+        public DreamState Dream;
+        public DreamSymbol DreamSymbol;
+        public DreamMeaning DreamMeaning;
+        public RaidState Raid;
+        /// <summary>Food per person it wants banked.</summary>
+        public byte Stores;
+        /// <summary>The tribe it last raided, or <see cref="TheomachyNative.NoTribe"/>.</summary>
+        public uint RaidTarget;
+        public uint RaidTick;
+        public uint RaidLoot;
+        public ushort RaidRaiders;
+        public ushort RaidDefenders;
+        public ushort RaidRaidersLost;
+        public ushort RaidDefendersLost;
+
+        public bool HasImage => Image != 0;
+        public DreamSymbol ImageSymbol => (DreamSymbol)(Image - 1);
     }
 
     /// <summary>One settlement: a tribe's hearth in a region it owns.</summary>
@@ -170,7 +342,7 @@ namespace Theomachy.Native
     /// <summary>Raw entry points. Prefer the <see cref="NativeSim"/> wrapper.</summary>
     public static class TheomachyNative
     {
-        public const uint AbiVersion = 5;
+        public const uint AbiVersion = 6;
 
         /// <summary>Region id stored for water tiles, which belong to no region.</summary>
         public const uint NoRegion = 0xFFFFFFFF;
@@ -268,6 +440,18 @@ namespace Theomachy.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void theo_sim_cmd_omen(IntPtr sim, byte player, int x, int y);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void theo_sim_cmd_dream(IntPtr sim, byte player, uint person, int x, int y, byte symbol, byte meaning);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_believers(IntPtr sim, byte player);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_person_near(IntPtr sim, int x, int y, int radius);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern byte theo_sim_person(IntPtr sim, uint id, out TheoPerson person);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern byte theo_sim_last_rejection(IntPtr sim, out TheoRejection rejection);
@@ -469,6 +653,24 @@ namespace Theomachy.Native
         /// <summary>An omen over the region at (x, y). Your tribes may heed it or not.</summary>
         public void Omen(int x, int y, byte player = LocalPlayer) =>
             TheomachyNative.theo_sim_cmd_omen(_handle, player, x, y);
+
+        /// <summary>
+        /// Sends <paramref name="person"/> a dream of <paramref name="symbol"/> about
+        /// (x, y). They may not believe it; if they do, some go to see. Costs 20 faith.
+        /// </summary>
+        public void Dream(uint person, int x, int y, DreamSymbol symbol, DreamMeaning meaning, byte player = LocalPlayer) =>
+            TheomachyNative.theo_sim_cmd_dream(_handle, player, person, x, y, (byte)symbol, (byte)meaning);
+
+        /// <summary>People who believe in a god, wherever they live.</summary>
+        public uint Believers(byte player = LocalPlayer) => TheomachyNative.theo_sim_believers(_handle, player);
+
+        /// <summary>The id of the person nearest (x, y) within <paramref name="radius"/> tiles, or 0.</summary>
+        public uint PersonNear(int x, int y, int radius = 1) =>
+            TheomachyNative.theo_sim_person_near(_handle, x, y, radius);
+
+        /// <summary>Everything about person <paramref name="id"/>; false once they have died.</summary>
+        public bool TryGetPerson(uint id, out TheoPerson person) =>
+            TheomachyNative.theo_sim_person(_handle, id, out person) != 0;
 
         public void Dispose()
         {

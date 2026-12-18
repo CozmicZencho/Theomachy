@@ -90,6 +90,7 @@ namespace Theomachy.Simulation
             Stats = Sim.GetStats();
             RefreshRegions();
             RefreshTribes();
+            RefreshPerson();
             UpdateHoveredTile();
             if (Stats.RejectedCommands != previous.RejectedCommands && Sim.TryGetLastRejection(out var r))
             {
@@ -200,6 +201,49 @@ namespace Theomachy.Simulation
         /// <summary>Why the sim last refused one of the player's commands, for the HUD.</summary>
         public string LastRejection { get; private set; }
 
+        /// <summary>The person picked with Shift+click (0 for none), and their card, refreshed every frame.</summary>
+        public uint SelectedPerson { get; private set; }
+        public bool HasPerson { get; private set; }
+        public TheoPerson Person { get; private set; }
+
+        /// <summary>The dream the panel's picker is set to; D sends it.</summary>
+        [NonSerialized] public DreamSymbol PickedSymbol = DreamSymbol.Wolf;
+        [NonSerialized] public DreamMeaning PickedMeaning = DreamMeaning.Food;
+
+        void RefreshPerson()
+        {
+            HasPerson = false;
+            if (SelectedPerson == 0) return;
+            if (Sim.TryGetPerson(SelectedPerson, out var person))
+            {
+                Person = person;
+                HasPerson = true;
+            }
+        }
+
+        /// <summary>Picks the person nearest a tile (within one tile), or clears the pick.</summary>
+        public void SelectPersonAt(int x, int y)
+        {
+            SelectedPerson = Sim.PersonNear(x, y, 1);
+            RefreshPerson();
+        }
+
+        public void ClearPerson()
+        {
+            SelectedPerson = 0;
+            HasPerson = false;
+        }
+
+        /// <summary>
+        /// Sends the picked person the picked dream about the tile under the mouse.
+        /// The sim decides whether it is allowed, and the person whether to believe it.
+        /// </summary>
+        public void SendDream()
+        {
+            if (Sim == null || SelectedPerson == 0 || !HasHoveredTile) return;
+            Sim.Dream(SelectedPerson, HoveredX, HoveredY, PickedSymbol, PickedMeaning);
+        }
+
         void HandleInput()
         {
             if (Input.GetKeyDown(KeyCode.Space)) TogglePause();
@@ -212,18 +256,23 @@ namespace Theomachy.Simulation
             if (Input.GetKeyDown(KeyCode.F6)) SaveReplay();
             // An omen over the region under the mouse. Your tribes decide whether to heed it.
             if (Input.GetKeyDown(KeyCode.O) && HasHoveredTile) Sim.Omen(HoveredX, HoveredY);
+            // A dream to the picked person about the place under the mouse.
+            if (Input.GetKeyDown(KeyCode.D) && HasHoveredTile && !MouseOverUi()) SendDream();
 
             // Divine powers. Left click blesses the land, right click creates a villager.
+            // Shift + left click picks the person there instead (for their card and dreams).
             var cam = Camera.main;
             if (cam == null || GUIUtility.hotControl != 0 || MouseOverUi()) return;
-            bool bless = Input.GetMouseButtonDown(0);
+            bool left = Input.GetMouseButtonDown(0);
             bool create = Input.GetMouseButtonDown(1);
-            if (!bless && !create) return;
+            if (!left && !create) return;
             Vector3 world = cam.ScreenToWorldPoint(Input.mousePosition);
             int x = Mathf.FloorToInt(world.x);
             int y = Mathf.FloorToInt(world.y);
             if (x < 0 || y < 0 || x >= Sim.Width || y >= Sim.Height) return;
-            if (bless) Sim.Bless(x, y);
+            bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            if (left && shift) SelectPersonAt(x, y);
+            else if (left) Sim.Bless(x, y);
             if (create) Sim.SpawnVillager(x, y);
         }
 
@@ -267,6 +316,7 @@ namespace Theomachy.Simulation
             var pace = Stats;
             Sim.Dispose();
             Sim = loaded;
+            ClearPerson();
             Sim.SetSpeed(pace.Speed);
             Sim.SetPaused(pace.IsPaused);
             Stats = Sim.GetStats();

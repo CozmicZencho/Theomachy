@@ -3,7 +3,9 @@
 //
 // The panel collapses to a one-line bar (the button at its top right, or
 // Tab), and each section (World, Faith and gods, Tribes, Region, Controls)
-// folds open or shut on its own. What is open is a display preference kept
+// folds open or shut on its own. The Person section is the card of whoever
+// was picked with Shift+click (traits, quirks, faith, needs) and holds the
+// dream picker. What is open is a display preference kept
 // in PlayerPrefs, never in saves. Everything shown comes from the sim.
 
 using Theomachy.Native;
@@ -20,12 +22,14 @@ namespace Theomachy.UI
         const float Margin = 10f;
         const string PrefsPrefix = "hud.";
 
-        enum Section { World, Faith, Tribes, Region, Controls }
+        enum Section { World, Faith, Tribes, Person, Region, Controls }
 
-        static readonly string[] SectionNames = { "World", "Faith and gods", "Tribes", "Region", "Controls" };
+        static readonly string[] SectionNames = { "World", "Faith and gods", "Tribes", "Person", "Region", "Controls" };
 
         // Open by default: everything but the key help.
-        static readonly bool[] OpenByDefault = { true, true, true, true, false };
+        static readonly bool[] OpenByDefault = { true, true, true, true, true, false };
+
+        Vector2 _scroll;
 
         SimulationHost _host;
         MapRenderer _map;
@@ -72,11 +76,15 @@ namespace Theomachy.UI
             DrawTopBar();
             if (!_collapsed)
             {
+                // Many tribes and a person card can outgrow the screen: scroll.
+                _scroll = GUILayout.BeginScrollView(_scroll, GUILayout.MaxHeight(Screen.height - 4 * Margin - 60));
                 if (Foldout(Section.World)) DrawWorld();
                 if (Foldout(Section.Faith)) DrawFaith();
                 if (Foldout(Section.Tribes)) DrawTribes();
+                if (Foldout(Section.Person)) DrawPerson();
                 if (Foldout(Section.Region)) DrawRegion();
                 if (Foldout(Section.Controls)) DrawControls();
+                GUILayout.EndScrollView();
             }
             if (!string.IsNullOrEmpty(_host.LastRejection)) GUILayout.Label(_host.LastRejection, _rich);
             GUILayout.EndVertical();
@@ -129,12 +137,15 @@ namespace Theomachy.UI
             GUILayout.Label($"Births {s.Births}   Deaths {s.Deaths} ({s.CrowdingDeaths} from crowding)");
             GUILayout.Label($"Islands {_host.Sim.IslandCount}   Regions {_host.RegionCount}" +
                             (_map != null ? $"   Map view: {_map.View} (R)" : ""));
+            GUILayout.Label($"Conversions {s.Conversions} · breakaways {s.Breakaways} · festivals {s.Festivals}\n" +
+                            $"Raids {s.Raids} ({s.RaidDeaths} dead) · dreams true {s.DreamsTrue}, false {s.DreamsFalse}", _rich);
         }
 
         void DrawFaith()
         {
-            GUILayout.Label($"Your faith: {_host.Sim.Faith()}", _rich);
-            GUILayout.Label("Bless 10 · create 25 · omen 15. Your believers' prayers refill it.", _rich);
+            GUILayout.Label($"Your faith: {_host.Sim.Faith()} · believers: {_host.Stats.LocalBelievers}", _rich);
+            GUILayout.Label("Bless 10 · create 25 · omen 15 · dream 20. Paid by how strongly your believers " +
+                            "believe, wherever they live, and by their prayers and festivals.", _rich);
             uint met = _host.Sim.KnownGods();
             var gods = new System.Text.StringBuilder();
             for (int g = 0; g < 32; g++)
@@ -159,10 +170,87 @@ namespace Theomachy.UI
                 }
                 string omen = t.Omen == OmenState.Heeded ? $" · heeding omen (region {t.OmenRegion})"
                             : t.Omen == OmenState.Ignored ? " · ignored the omen" : "";
+                string image = t.HasImage ? $" · sees its god as a {t.ImageSymbol}" : "";
+                string raid = t.Raid == RaidState.None ? ""
+                    : $"\nlast raid (tick {t.RaidTick}) on tribe {t.RaidTarget}: {(t.Raid == RaidState.Won ? "won" : "lost")}, " +
+                      $"{t.RaidRaiders} vs {t.RaidDefenders}, loot {t.RaidLoot}, lost {t.RaidRaidersLost}/{t.RaidDefendersLost}";
+                string dream = t.Dream == DreamState.None ? ""
+                    : $"\ndream of a {t.DreamSymbol} ({t.DreamMeaning}): {DreamStateName(t.Dream)}";
                 GUILayout.Label(
                     $"{swatch} <b>Tribe {t.Id}</b> ({who}, {species}): {t.Population} people, {t.Settlements} regions\n" +
-                    $"food {t.Food} · wood {t.Wood} · stone {t.Stone} · bold {t.Boldness} · devout {t.Devotion}{omen}",
+                    $"food {t.Food} · wood {t.Wood} · stone {t.Stone} · bold {t.Boldness} · devout {t.Devotion}{omen}\n" +
+                    $"faith {t.MeanFaith} · {t.LoyalPercent}% follow their god{image}{raid}{dream}",
                     _rich);
+            }
+        }
+
+        /// <summary>The picked person's card, and the dream picker.</summary>
+        void DrawPerson()
+        {
+            if (!_host.HasPerson)
+            {
+                GUILayout.Label(_host.SelectedPerson == 0
+                    ? "Shift + left click a person to see who they are."
+                    : "They have died.", _rich);
+                return;
+            }
+            var p = _host.Person;
+            string species = p.Species == 1 ? "Sauran" : "Human";
+            string god = p.God == NativeSim.LocalPlayer ? "you" : $"god {p.God}";
+            bool ownTribeGod = _host.TryGetTribe(p.Tribe, out var tribe) && tribe.Patron == p.God;
+            string parents = p.ParentA == 0 ? "no parents (a founder, or made by a god)" : $"child of #{p.ParentA} and #{p.ParentB}";
+            GUILayout.Label($"<b>#{p.Id}, {p.Archetype}</b> · {species} of tribe {p.Tribe} · age {p.Age} of {p.Lifespan}\n" +
+                            $"Believes in {god} (faith {p.Faith}){(ownTribeGod ? "" : " <i>(not their tribe's god)</i>")}\n" +
+                            $"{PersonText.Task(p.Task, p.Activity)} · {parents}", _rich);
+
+            // Traits now, with what they were born with where life has changed them.
+            var traits = new System.Text.StringBuilder();
+            for (int i = 0; i < PersonText.TraitNames.Length; i++)
+            {
+                int now = p.Trait(i), born = p.NatureOf(i);
+                traits.Append(i % 2 == 0 ? "" : "    ").Append($"{PersonText.TraitNames[i]} {Bar(now)} {now}");
+                if (now != born) traits.Append($" <i>(born {born})</i>");
+                if (i % 2 == 1) traits.Append('\n');
+            }
+            GUILayout.Label(traits.ToString().TrimEnd(), _rich);
+
+            var innate = new System.Text.StringBuilder();
+            var learned = new System.Text.StringBuilder();
+            for (int q = 0; q < PersonText.QuirkNames.Length; q++)
+            {
+                if (!p.HasQuirk(q)) continue;
+                var into = q < PersonText.InnateQuirks ? innate : learned;
+                into.Append(into.Length == 0 ? "" : ", ").Append(PersonText.QuirkNames[q]);
+            }
+            GUILayout.Label($"Born: {(innate.Length == 0 ? "-" : innate.ToString())}\n" +
+                            $"Life: {(learned.Length == 0 ? "-" : learned.ToString())}", _rich);
+            GUILayout.Label($"Hunger {p.Hunger} · tired {p.Fatigue / 10}% · lonely {p.Loneliness / 10}% · " +
+                            $"wants to pray {p.PrayUrge / 10}%", _rich);
+
+            // The dream picker: a symbol and a meaning here, then D over the map for the place.
+            GUILayout.Label("<b>Send a dream</b> (20 faith): pick a symbol and a meaning, then point at the place and press D.", _rich);
+            var symbols = System.Enum.GetNames(typeof(DreamSymbol));
+            _host.PickedSymbol = (DreamSymbol)GUILayout.SelectionGrid((int)_host.PickedSymbol, symbols, 4);
+            var meanings = new[] { "Food is there", "Settle there", "Danger there" };
+            _host.PickedMeaning = (DreamMeaning)GUILayout.SelectionGrid((int)_host.PickedMeaning, meanings, 3);
+            if (GUILayout.Button("Clear pick")) _host.ClearPerson();
+        }
+
+        static string Bar(int value)
+        {
+            int filled = Mathf.Clamp((value + 5) / 10, 0, 10);
+            return "<color=#c9a227>" + new string('|', filled) + "</color><color=#555555>" + new string('|', 10 - filled) + "</color>";
+        }
+
+        static string DreamStateName(DreamState state)
+        {
+            switch (state)
+            {
+                case DreamState.BeingChecked: return "people went to see";
+                case DreamState.True: return "it came true";
+                case DreamState.False: return "it was false";
+                case DreamState.NeverChecked: return "nobody checked in time";
+                default: return "";
             }
         }
 
@@ -189,6 +277,7 @@ namespace Theomachy.UI
             GUILayout.Label("Space pause · 1-5 speed · WASD pan · wheel zoom · Tab hide this panel", _rich);
             GUILayout.Label("Left click: bless land · Right click: create villager on your land", _rich);
             GUILayout.Label("O: send your tribes an omen over the region under the mouse", _rich);
+            GUILayout.Label("Shift + left click: pick a person (their card is in Person) · D: send them the picked dream about the place under the mouse", _rich);
             GUILayout.Label("F5 quicksave · F9 quickload · F6 save replay · R map view · Esc menu", _rich);
         }
 
