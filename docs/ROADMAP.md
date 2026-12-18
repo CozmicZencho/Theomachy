@@ -247,6 +247,22 @@ scheduled:
   the dream in their own words and a language model turns it into the same
   structured command when it is sent, with the words kept only as flavour
   text. The sim never reads free text.
+- **Many views at once (Cozmic, Dec 18; Unity only, any time after the
+  province map).** A god watches the whole world, not one spot: saved
+  views to jump between with a key, and split-screen or picture-in-picture
+  panes that show several places side by side, like monitors on a desk
+  (a raid on one border while a new settlement grows on another). Purely
+  presentation: the sim never depends on the camera, so any number of views
+  changes nothing in the game and needs no sim work. Panes might later
+  follow a tribe or a person (with the Hero Card).
+- **The godly realm (Cozmic, Dec 18; 2.0 or later).** A shared space above
+  the world where gods meet as avatars of their choosing and walk over to
+  each other, away from the personal view they watch the world from. It is
+  where god diplomacy and pantheons (see above) would happen in person:
+  talking, agreeing on enemies or non-interference. A social space only:
+  nothing done there changes the world directly, in keeping with the rule
+  that gods can't trade or act on each other's people. Avatars are
+  cosmetic, chosen per player and kept out of the sim's rules.
 - **Hero Card (after 1.0).** Clicking a notable NPC opens a card with their
   name, traits, history and deeds. Needs named characters with their own
   state in the sim first; Unity only displays it.
