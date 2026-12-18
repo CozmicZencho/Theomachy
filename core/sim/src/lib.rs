@@ -46,7 +46,7 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 6;
+pub const SIM_VERSION: u32 = 7;
 
 use serde::{Deserialize, Serialize};
 
@@ -250,7 +250,7 @@ impl World {
         let map = Map::generate(seed, setup.width, setup.height);
         let players: Vec<Player> = (0u8..)
             .zip(setup.seats())
-            .map(|(i, seat)| Player { id: PlayerId(i), kind: seat.kind, pantheon: None })
+            .map(|(i, seat)| Player { id: PlayerId(i), kind: seat.kind, pantheon: None, known_gods: 0 })
             .collect();
         let region_count = map.regions.len();
         let starts = tribe::start_regions(&map, players.len());
@@ -292,6 +292,9 @@ impl World {
             for _ in 0..STARTING_VILLAGERS {
                 world.spawn_villager(TribeId(t as u32), capital.region, capital.hearth);
             }
+        }
+        for t in 0..world.tribes.len() {
+            world.note_contacts(TribeId(t as u32));
         }
         world.stats.births = 0; // the founders don't count as births
         world
@@ -712,6 +715,7 @@ impl World {
             h.u32(p.id.0 as u32);
             h.u32(p.kind as u32);
             h.u32(p.pantheon.map_or(0, |id| id.0 as u32 + 1));
+            h.u32(p.known_gods);
         }
         for t in &self.map.tiles {
             h.u32(t.terrain as u32);
@@ -1069,6 +1073,20 @@ mod tests {
         ]);
         let reasons: Vec<_> = rejected.iter().map(|r| r.reason).collect();
         assert_eq!(reasons, [RejectReason::NoLandNearby, RejectReason::NoFollowers]);
+    }
+
+    #[test]
+    fn gods_meet_through_their_believers() {
+        let mut w = World::from_setup(&GameSetup::with_ai_gods(1, 96, 96, 3));
+        assert!(w.players.iter().all(|p| p.known_gods == 0), "tribes start apart");
+        run(&mut w, 20_000);
+        for p in &w.players {
+            assert!(!p.knows(p.id));
+            for q in &w.players {
+                assert_eq!(p.knows(q.id), q.knows(p.id), "meeting is mutual");
+            }
+        }
+        assert!(w.players.iter().any(|p| p.known_gods != 0), "nobody met in 20,000 ticks");
     }
 
     #[test]

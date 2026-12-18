@@ -50,10 +50,17 @@
 - Regions (provinces) come from the sim: `SimulationHost` copies the per-tile
   region ids once per world (they are fixed at generation) and the region
   table (with live populations) every frame. `MapRenderer` draws 4 texture
-  pixels per tile so borders are thin lines, and R cycles terrain, regions
-  and islands views. Region colours are presentation only. The HUD shows the
+  pixels per tile so borders are thin lines, and R cycles the map views. Region colours are presentation only. The HUD shows the
   region under the mouse. `VillagerRenderer` interpolates
   between tiles using `StepPermille` and the clock's tick alpha.
+- Tribes (0.4) come from the sim: `SimulationHost` copies tribes and
+  settlements every frame, and each region's owner and crowding level come
+  with the region table. `OwnershipVersion` bumps when any owner changes so
+  `MapRenderer` redraws. The default map view is Tribes (R cycles tribes,
+  regions, islands, terrain). Tribe colours live in `View/TribeColours.cs`
+  and are presentation only. Villagers are drawn in their tribe's colour;
+  species 1 (Sauran) is a diamond until it has art. O sends an omen over
+  the region under the mouse; whether a tribe heeds it is decided in the sim.
 - Tile (x, y) covers world `[x, x+1) × [y, y+1)`, with y pointing up and the
   camera looking down +z.
 

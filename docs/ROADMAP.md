@@ -71,7 +71,7 @@ Each pre-1.0 minor version is one playable, tested step:
 | **0.3** (done) | Milestone 1, islands: several islands and the per-tile region id map, exported to Unity; region colours and borders drawn there. | Same seed gives the same islands and regions on every OS; regions visible in Unity. |
 | **0.4** (in progress) | Milestone 2, tribes: villages become tribes that own regions, each with its own stockpile and identity, and each following a god (`PlayerId`). Tribes decide on their own when and where to settle new regions; gods only influence them (omens). The overpopulated modifier arrives here, per region. A second species. | Two tribes on one map, each following a different god, with ownership shown in Unity. |
 | **0.5** | Milestone 3a, tribe AI: tribes decide to expand, gather, worship and fight, inside the sim on the world `Rng`. Fights are simple raids; real war comes in 0.11. Villager personalities and per-person faith, with conversion to rival gods and settlements breaking away (see Future ideas). | A headless run of 20,000 ticks over several seeds shows tribes growing and clashing with no player input. |
-| **0.6** | Milestone 3b, AI rival gods: AI gods issue the same `Command`s a human does. First real versus game: you against AI gods. Also an in-process lockstep test: two `Session`s fed the same inputs stay hash-identical. | You can play and finish a match against 3 or more AI gods. |
+| **0.6** | Milestone 3b, AI rival gods: AI gods issue the same `Command`s a human does. First real versus game: you against AI gods. Gods-met panel and simple god diplomacy (talk, agree on enemies or non-interference; see Future ideas). Also an in-process lockstep test: two `Session`s fed the same inputs stay hash-identical. | You can play and finish a match against 3 or more AI gods. |
 | **0.7** | Milestone 4, full world generation: continents (each a mainland plus its nearby islands, sharing a climate and geography), climate, biomes, rivers, chunked generation, the background simulation tier. | A 32-god-sized world generates identically on every OS and keeps up at speed 5 within the performance budget. |
 | **0.8** | Milestone 5, city building: villages grow into towns and cities, with buildings, districts, roads and specialised jobs, placed by the tribes themselves; gods steer them through visions (see Future ideas). | A tribe left alone for 50,000 ticks grows a town with several kinds of buildings, shown in Unity. |
 | **0.9** | Milestone 6, scientific advancement: each people gains knowledge over time and moves through eras; discoveries unlock buildings, tools and units, and gods can inspire or suppress them. | Two tribes on one map reach different eras through play, and the difference shows in what they build. |
@@ -114,7 +114,7 @@ system is built and balanced with AI gods using it from the start.
 | **0.4.1** | Tribes as data: the single village becomes `World::tribes`, one tribe per god at start, placed far apart (farthest-point over regions, first on the largest island). Each tribe has a patron god, a species, its own stockpile and housing, and settlements (one per owned region, each with a hearth). `World::region_owner` per region. Villagers belong to a tribe and live at one of its hearths, and never gather in another tribe's regions. A second species, the Sauran, with its own lifespan, birth cost and crowding tolerance; tribes alternate species. Spawn only works on land your tribes own. | Done |
 | **0.4.2** | Tribe autonomy: every 100 ticks each tribe looks at its own crowding, food, wood and temperament (boldness, devotion) and may settle a neighbouring free region, sending a third of its most crowded settlement there. A new divine power, **Omen** (a sign over a region): each tribe following that god heeds it or not, by its devotion, and a heeding tribe expands toward that region even when not crowded. `headless --tribes`. | Done |
 | **0.4.3** | Overpopulation, per region, no hard cap: crowding is residents per 100 land tiles against the species' tolerance, in levels 0 to 3. Crowded people get hungry faster, work slower and fall sick, births there cost more food, and crowding is what pushes tribes to expand. | Done |
-| **0.4.4** | Tribes in Unity: ABI 5 exports tribes, region owners and each villager's tribe; a Tribes map view (the default; R cycles tribes, regions, islands, terrain), hearth markers and villagers in tribe colours, Saurans drawn as diamonds, a tribe panel in the HUD, O sends an omen, and the new-game screen picks how many rival gods (default 1). | Done |
+| **0.4.4** | Tribes in Unity: ABI 5 exports tribes, region owners and each villager's tribe; a Tribes map view (the default; R cycles tribes, regions, islands, terrain), hearth markers and villagers in tribe colours, Saurans drawn as diamonds, a tribe panel in the HUD, O sends an omen, and the new-game screen picks how many rival gods (default 1). Gods meet through their believers: `Player::known_gods`, groundwork for the gods-met panel. | Done |
 | **0.4.5** | Check in the Unity 6.7 editor: two tribes following different gods, ownership shown, a replay saved in Unity matches in headless. That meets the 0.4 "done when". | Next (Cozmic) |
 
 ### Design notes for 0.3 and 0.4
@@ -180,6 +180,18 @@ scheduled:
   So one species can split between gods. All in the sim on the world `Rng`;
   gods only shift the odds (the autonomy pillar), and tribes may later
   carry no god at all.
+- **God diplomacy and the gods-met panel (Cozmic, Dec 17; with AI rival
+  gods in 0.6, pantheons later).** Rival gods can talk and exchange ideas,
+  but never trade anything directly. They can "ally" by agreeing on common
+  enemies or agreeing not to interfere with each other's people, and those
+  agreements have no direct effect on the world; tribes still choose for
+  themselves. A panel, like the leader screens of turn-based 4X games,
+  lists the gods you have met so far, with what you know about them from
+  what your believers have seen or heard. Since 0.4.4 the sim records who
+  has met whom: `Player::known_gods`, set when a god's tribe comes to
+  border another god's tribe (knowledge comes through believers only).
+  What each god knows *about* the others (their tribes, powers used,
+  reputation) is per-god game state too, added with the panel.
 - **Hero Card (after 1.0).** Clicking a notable NPC opens a card with their
   name, traits, history and deeds. Needs named characters with their own
   state in the sim first; Unity only displays it.

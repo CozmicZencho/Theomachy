@@ -27,6 +27,10 @@ namespace Theomachy.Native
         public uint RejectedCommands;
         /// <summary>Gods in the match, 1..32. The local human is player 0.</summary>
         public uint PlayerCount;
+        /// <summary>Tribes in the match, living or not.</summary>
+        public uint TribeCount;
+        /// <summary>Deaths from sickness in overcrowded regions.</summary>
+        public uint CrowdingDeaths;
         public byte Speed;
         public byte Paused;
         byte _r0, _r1, _r2, _r3, _r4, _r5;
@@ -38,13 +42,14 @@ namespace Theomachy.Native
     {
         UnknownPlayer = 1,
         OutOfBounds = 2,
-        NotYourVillage = 3,
+        NotYourLand = 3,
         NoLandNearby = 4,
         NothingToBless = 5,
         TooLate = 6,
+        NoFollowers = 7,
     }
 
-    public enum CommandKind : byte { SpawnVillager = 1, Bless = 2 }
+    public enum CommandKind : byte { SpawnVillager = 1, Bless = 2, Omen = 3 }
 
     /// <summary>A command the sim refused, and why.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -64,10 +69,11 @@ namespace Theomachy.Native
             {
                 case RejectReason.UnknownPlayer: return "no such god";
                 case RejectReason.OutOfBounds: return "target is off the map";
-                case RejectReason.NotYourVillage: return "you have no village to add to";
+                case RejectReason.NotYourLand: return "none of your followers live there";
                 case RejectReason.NoLandNearby: return "no land near the target";
                 case RejectReason.NothingToBless: return "no grass there to bless";
                 case RejectReason.TooLate: return "command arrived too late";
+                case RejectReason.NoFollowers: return "no tribe follows you";
                 default: return "refused";
             }
         }
@@ -91,9 +97,11 @@ namespace Theomachy.Native
         public uint StepPermille;
         public Activity Activity;
         public Carrying Carrying;
-        /// <summary>Species id (0 human). Pick a model by it; use a placeholder if none.</summary>
+        /// <summary>Species id (0 human, 1 sauran). Pick a model by it; use a placeholder if none.</summary>
         public byte Species;
         byte _r0;
+        /// <summary>The tribe this villager belongs to.</summary>
+        public uint Tribe;
     }
 
     /// <summary>
@@ -113,15 +121,60 @@ namespace Theomachy.Native
         public int CenterY;
         /// <summary>Regions sharing a land border with this one.</summary>
         public uint NeighbourCount;
+        /// <summary>The tribe that owns it, or <see cref="TheomachyNative.NoTribe"/>.</summary>
+        public uint Owner;
+        /// <summary>Overpopulation level, 0 (fine) to 3 (packed).</summary>
+        public uint Crowding;
+    }
+
+    public enum OmenState : byte { None = 0, Heeded = 1, Ignored = 2 }
+
+    /// <summary>One tribe. Everything here can change as the game runs.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TheoTribe
+    {
+        public uint Id;
+        /// <summary>The god it follows.</summary>
+        public uint Patron;
+        public uint Species;
+        public uint Population;
+        /// <summary>Regions it owns, one settlement each. 0 once it has died out.</summary>
+        public uint Settlements;
+        public uint Housing;
+        public uint Food;
+        public uint Wood;
+        public uint Stone;
+        public int CapitalX;
+        public int CapitalY;
+        /// <summary>Temperament, 0..100.</summary>
+        public byte Boldness;
+        public byte Devotion;
+        public OmenState Omen;
+        byte _r0;
+        /// <summary>The region the omen points at, or <see cref="TheomachyNative.NoRegion"/>.</summary>
+        public uint OmenRegion;
+    }
+
+    /// <summary>One settlement: a tribe's hearth in a region it owns.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TheoSettlement
+    {
+        public uint Tribe;
+        public uint Region;
+        public int HearthX;
+        public int HearthY;
     }
 
     /// <summary>Raw entry points. Prefer the <see cref="NativeSim"/> wrapper.</summary>
     public static class TheomachyNative
     {
-        public const uint AbiVersion = 4;
+        public const uint AbiVersion = 5;
 
         /// <summary>Region id stored for water tiles, which belong to no region.</summary>
         public const uint NoRegion = 0xFFFFFFFF;
+
+        /// <summary>Owner stored for a region no tribe holds.</summary>
+        public const uint NoTribe = 0xFFFFFFFF;
 
         // Unity resolves this to theomachy_ffi.dll, libtheomachy_ffi.dylib or
         // libtheomachy_ffi.so in Assets/Plugins.
@@ -185,6 +238,21 @@ namespace Theomachy.Native
         public static extern uint theo_sim_copy_regions(IntPtr sim, [Out] TheoRegion[] regions, uint capacity);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_known_gods(IntPtr sim, byte player);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_tribe_count(IntPtr sim);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_copy_tribes(IntPtr sim, [Out] TheoTribe[] tribes, uint capacity);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_settlement_count(IntPtr sim);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint theo_sim_copy_settlements(IntPtr sim, [Out] TheoSettlement[] settlements, uint capacity);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern uint theo_sim_copy_villagers(IntPtr sim, [Out] TheoVillager[] villagers, uint capacity);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -192,6 +260,9 @@ namespace Theomachy.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void theo_sim_cmd_bless(IntPtr sim, byte player, int x, int y);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void theo_sim_cmd_omen(IntPtr sim, byte player, int x, int y);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern byte theo_sim_last_rejection(IntPtr sim, out TheoRejection rejection);
@@ -235,7 +306,12 @@ namespace Theomachy.Native
             _handle = handle;
             Width = (int)TheomachyNative.theo_sim_map_width(_handle);
             Height = (int)TheomachyNative.theo_sim_map_height(_handle);
-            TheomachyNative.theo_sim_home(_handle, out int hx, out int hy);
+            // The local god's capital, for the camera; the map centre if it has no tribe.
+            if (TheomachyNative.theo_sim_home(_handle, out int hx, out int hy) == 0)
+            {
+                hx = Width / 2;
+                hy = Height / 2;
+            }
             HomeX = hx;
             HomeY = hy;
         }
@@ -335,6 +411,36 @@ namespace Theomachy.Native
             return (int)TheomachyNative.theo_sim_copy_regions(_handle, buffer, (uint)buffer.Length);
         }
 
+        public int TribeCount => (int)TheomachyNative.theo_sim_tribe_count(_handle);
+
+        /// <summary>
+        /// The gods <paramref name="player"/> has met through its believers, one
+        /// bit per player id.
+        /// </summary>
+        public uint KnownGods(byte player = LocalPlayer) => TheomachyNative.theo_sim_known_gods(_handle, player);
+
+        /// <summary>
+        /// Copies every tribe, in id order, into <paramref name="buffer"/>,
+        /// growing it if needed. Returns how many entries are valid.
+        /// </summary>
+        public int CopyTribes(ref TheoTribe[] buffer)
+        {
+            int count = TribeCount;
+            if (buffer == null || buffer.Length < count) buffer = new TheoTribe[Math.Max(4, count)];
+            return (int)TheomachyNative.theo_sim_copy_tribes(_handle, buffer, (uint)buffer.Length);
+        }
+
+        /// <summary>
+        /// Copies every settlement (hearth) into <paramref name="buffer"/>,
+        /// growing it if needed. Returns how many entries are valid.
+        /// </summary>
+        public int CopySettlements(ref TheoSettlement[] buffer)
+        {
+            int count = (int)TheomachyNative.theo_sim_settlement_count(_handle);
+            if (buffer == null || buffer.Length < count) buffer = new TheoSettlement[Math.Max(16, count * 2)];
+            return (int)TheomachyNative.theo_sim_copy_settlements(_handle, buffer, (uint)buffer.Length);
+        }
+
         /// <summary>
         /// Copies villagers into <paramref name="buffer"/>, growing it if needed.
         /// Returns how many entries are valid.
@@ -351,6 +457,10 @@ namespace Theomachy.Native
 
         public void Bless(int x, int y, byte player = LocalPlayer) =>
             TheomachyNative.theo_sim_cmd_bless(_handle, player, x, y);
+
+        /// <summary>An omen over the region at (x, y). Your tribes may heed it or not.</summary>
+        public void Omen(int x, int y, byte player = LocalPlayer) =>
+            TheomachyNative.theo_sim_cmd_omen(_handle, player, x, y);
 
         public void Dispose()
         {

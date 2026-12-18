@@ -17,11 +17,11 @@
 // Each one null-checks its pointers and documents what it expects instead.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use theomachy_sim::{Command, GameSetup, PlayerId, RegionId, Session, SIM_VERSION};
+use theomachy_sim::{Command, GameSetup, PlayerId, RegionId, Session, TribeId, SIM_VERSION};
 
 /// Bumped whenever a signature or struct layout here changes. The C# side
 /// checks it at startup so a stale plugin binary fails with a clear message.
-pub const THEO_ABI_VERSION: u32 = 4;
+pub const THEO_ABI_VERSION: u32 = 5;
 
 pub struct TheoSim {
     session: Session,
@@ -52,6 +52,10 @@ pub struct TheoStats {
     pub rejected_commands: u32,
     /// Gods in the match, 1..=32. The local human is player 0.
     pub player_count: u32,
+    /// Tribes in the match (living or not); `theo_sim_copy_tribes` sizes.
+    pub tribe_count: u32,
+    /// Deaths from sickness in overcrowded regions since the game began.
+    pub crowding_deaths: u32,
     pub speed: u8,
     pub paused: u8,
     pub _reserved: [u8; 6],
@@ -66,9 +70,9 @@ pub struct TheoRejection {
     pub seq: u32,
     pub player: u8,
     /// 1 unknown player, 2 off the map, 3 not your land, 4 no land nearby,
-    /// 5 nothing to bless, 6 too late.
+    /// 5 nothing to bless, 6 too late, 7 no followers.
     pub reason: u8,
-    /// 1 spawn villager, 2 bless.
+    /// 1 spawn villager, 2 bless, 3 omen.
     pub command: u8,
     pub _reserved: u8,
 }
@@ -88,9 +92,12 @@ pub struct TheoVillager {
     pub activity: u8,
     /// 0 nothing, 1 food, 2 wood, 3 stone.
     pub carrying: u8,
-    /// Species id (0 human). Pick a model by it; use a placeholder if none.
+    /// Species id (0 human, 1 sauran). Pick a model by it; use a
+    /// placeholder if none.
     pub species: u8,
     pub _reserved: u8,
+    /// The tribe this villager belongs to.
+    pub tribe: u32,
 }
 
 /// One region (province). Regions are fixed when the map is generated;
@@ -108,10 +115,55 @@ pub struct TheoRegion {
     pub center_y: i32,
     /// Regions sharing a land border with this one.
     pub neighbour_count: u32,
+    /// The tribe that owns it, or `THEO_NO_TRIBE`.
+    pub owner: u32,
+    /// Overpopulation level, 0 (fine) to 3 (packed). Changes as people
+    /// come and go.
+    pub crowding: u32,
+}
+
+/// One tribe. Everything here can change as the game runs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TheoTribe {
+    pub id: u32,
+    /// The god it follows.
+    pub patron: u32,
+    pub species: u32,
+    pub population: u32,
+    /// Regions it owns, one settlement each. 0 once it has died out.
+    pub settlements: u32,
+    pub housing: u32,
+    pub food: u32,
+    pub wood: u32,
+    pub stone: u32,
+    /// The hearth of its first settlement (meaningless with 0 settlements).
+    pub capital_x: i32,
+    pub capital_y: i32,
+    /// Temperament, 0..=100 each.
+    pub boldness: u8,
+    pub devotion: u8,
+    /// 0 no omen, 1 heeding its god's omen, 2 ignoring it.
+    pub omen: u8,
+    pub _reserved: u8,
+    /// The region the omen points at, or `THEO_NO_REGION`.
+    pub omen_region: u32,
+}
+
+/// One settlement: a tribe's hearth in a region it owns.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TheoSettlement {
+    pub tribe: u32,
+    pub region: u32,
+    pub hearth_x: i32,
+    pub hearth_y: i32,
 }
 
 /// Stored per tile for water, which belongs to no region.
 pub const THEO_NO_REGION: u32 = u32::MAX;
+/// Written where a region has no owner.
+pub const THEO_NO_TRIBE: u32 = u32::MAX;
 
 fn sim<'a>(handle: *const TheoSim) -> Option<&'a TheoSim> {
     // SAFETY: callers pass either null or a live handle from theo_sim_create.
@@ -209,6 +261,8 @@ pub extern "C" fn theo_sim_get_stats(handle: *const TheoSim, out: *mut TheoStats
         tick_alpha_permille: clock.alpha_permille(),
         rejected_commands: s.session.rejected_total(),
         player_count: w.players.len() as u32,
+        tribe_count: w.tribes.len() as u32,
+        crowding_deaths: w.stats.crowding_deaths,
         speed: clock.speed(),
         paused: clock.paused() as u8,
         _reserved: [0; 6],
@@ -302,7 +356,7 @@ pub extern "C" fn theo_sim_copy_regions(handle: *const TheoSim, out: *mut TheoRe
     let (Some(s), false) = (sim(handle), out.is_null()) else { return 0 };
     let world = s.session.world();
     let regions = &world.map.regions;
-    let populations = world.region_populations();
+    let census = world.census();
     let n = regions.len().min(capacity as usize);
     // SAFETY: out is non-null with room for `capacity` >= n structs.
     let dst = unsafe { std::slice::from_raw_parts_mut(out, n) };
@@ -311,11 +365,90 @@ pub extern "C" fn theo_sim_copy_regions(handle: *const TheoSim, out: *mut TheoRe
             id: r.id.0,
             island: r.island.0,
             land_tiles: r.land_tiles,
-            population: populations[r.id.0 as usize],
+            population: census.residents[r.id.0 as usize],
             center_x: r.center.0,
             center_y: r.center.1,
             neighbour_count: r.neighbours.len() as u32,
+            owner: world.region_owner[r.id.0 as usize].unwrap_or(TribeId::NONE).0,
+            crowding: census.crowding[r.id.0 as usize] as u32,
         };
+    }
+    n as u32
+}
+
+/// The gods that god `player` has met through its believers, one bit per
+/// player id (bit 3 set: it knows player 3). 0 for an unknown player.
+#[no_mangle]
+pub extern "C" fn theo_sim_known_gods(handle: *const TheoSim, player: u8) -> u32 {
+    sim(handle).and_then(|s| s.session.world().player(PlayerId(player))).map_or(0, |p| p.known_gods)
+}
+
+#[no_mangle]
+pub extern "C" fn theo_sim_tribe_count(handle: *const TheoSim) -> u32 {
+    sim(handle).map_or(0, |s| s.session.world().tribes.len() as u32)
+}
+
+/// Copies up to `capacity` tribes, in id order, into `out`. Returns the
+/// number written. `theo_sim_tribe_count` sizes the buffer.
+#[no_mangle]
+pub extern "C" fn theo_sim_copy_tribes(handle: *const TheoSim, out: *mut TheoTribe, capacity: u32) -> u32 {
+    let (Some(s), false) = (sim(handle), out.is_null()) else { return 0 };
+    let world = s.session.world();
+    let census = world.census();
+    let n = world.tribes.len().min(capacity as usize);
+    // SAFETY: out is non-null with room for `capacity` >= n structs.
+    let dst = unsafe { std::slice::from_raw_parts_mut(out, n) };
+    for (d, t) in dst.iter_mut().zip(&world.tribes) {
+        let capital = t.capital().map_or((0, 0), |c| c.hearth);
+        *d = TheoTribe {
+            id: t.id.0,
+            patron: t.patron.0 as u32,
+            species: t.species.0 as u32,
+            population: census.tribe_people[t.id.0 as usize],
+            settlements: t.settlements.len() as u32,
+            housing: t.housing,
+            food: t.stockpile.food,
+            wood: t.stockpile.wood,
+            stone: t.stockpile.stone,
+            capital_x: capital.0,
+            capital_y: capital.1,
+            boldness: t.temperament.boldness,
+            devotion: t.temperament.devotion,
+            omen: t.omen.map_or(0, |o| if o.heeded { 1 } else { 2 }),
+            _reserved: 0,
+            omen_region: t.omen.map_or(THEO_NO_REGION, |o| o.region.0),
+        };
+    }
+    n as u32
+}
+
+/// Settlements in the whole world (one per owned region).
+#[no_mangle]
+pub extern "C" fn theo_sim_settlement_count(handle: *const TheoSim) -> u32 {
+    sim(handle).map_or(0, |s| s.session.world().tribes.iter().map(|t| t.settlements.len() as u32).sum())
+}
+
+/// Copies up to `capacity` settlements into `out`, tribe by tribe in
+/// founding order. Returns the number written.
+#[no_mangle]
+pub extern "C" fn theo_sim_copy_settlements(
+    handle: *const TheoSim,
+    out: *mut TheoSettlement,
+    capacity: u32,
+) -> u32 {
+    let (Some(s), false) = (sim(handle), out.is_null()) else { return 0 };
+    let all = s.session.world().tribes.iter().flat_map(|t| t.settlements.iter().map(move |st| (t.id, st)));
+    let mut n = 0usize;
+    for (tribe, st) in all.take(capacity as usize) {
+        let settlement = TheoSettlement {
+            tribe: tribe.0,
+            region: st.region.0,
+            hearth_x: st.hearth.0,
+            hearth_y: st.hearth.1,
+        };
+        // SAFETY: out is non-null with room for `capacity` > n structs.
+        unsafe { out.add(n).write(settlement) };
+        n += 1;
     }
     n as u32
 }
@@ -346,6 +479,7 @@ pub extern "C" fn theo_sim_copy_villagers(
             carrying: v.carrying.map_or(0, |(r, _)| r as u8 + 1),
             species: v.species.0,
             _reserved: 0,
+            tribe: v.tribe.0,
         };
     }
     n as u32
@@ -366,6 +500,17 @@ pub extern "C" fn theo_sim_cmd_spawn_villager(handle: *mut TheoSim, player: u8, 
 pub extern "C" fn theo_sim_cmd_bless(handle: *mut TheoSim, player: u8, x: i32, y: i32) {
     if let Some(s) = sim_mut(handle) {
         s.session.submit(PlayerId(player), Command::Bless { x, y });
+    }
+}
+
+/// Divine power for god `player`: an omen over the region at a tile, on the
+/// next tick. Each tribe following that god heeds it or not, by its
+/// devotion; a heeding tribe tries to settle toward that region. The sim
+/// may refuse it; see `theo_sim_last_rejection`.
+#[no_mangle]
+pub extern "C" fn theo_sim_cmd_omen(handle: *mut TheoSim, player: u8, x: i32, y: i32) {
+    if let Some(s) = sim_mut(handle) {
+        s.session.submit(PlayerId(player), Command::Omen { x, y });
     }
 }
 
@@ -450,10 +595,12 @@ mod tests {
     #[test]
     fn struct_layouts_match_the_csharp_side() {
         // TheomachyNative.cs relies on these exact sizes.
-        assert_eq!(std::mem::size_of::<TheoStats>(), 64);
-        assert_eq!(std::mem::size_of::<TheoVillager>(), 28);
+        assert_eq!(std::mem::size_of::<TheoStats>(), 72);
+        assert_eq!(std::mem::size_of::<TheoVillager>(), 32);
         assert_eq!(std::mem::size_of::<TheoRejection>(), 16);
-        assert_eq!(std::mem::size_of::<TheoRegion>(), 28);
+        assert_eq!(std::mem::size_of::<TheoRegion>(), 36);
+        assert_eq!(std::mem::size_of::<TheoTribe>(), 52);
+        assert_eq!(std::mem::size_of::<TheoSettlement>(), 16);
     }
 
     #[test]
@@ -470,6 +617,12 @@ mod tests {
         assert_eq!(theo_sim_copy_tile_regions(null, ptr::null_mut(), 0), 0);
         assert_eq!(theo_sim_copy_regions(null, ptr::null_mut(), 0), 0);
         assert_eq!(theo_sim_region_count(null), 0);
+        assert_eq!(theo_sim_tribe_count(null), 0);
+        assert_eq!(theo_sim_copy_tribes(null, ptr::null_mut(), 0), 0);
+        assert_eq!(theo_sim_settlement_count(null), 0);
+        assert_eq!(theo_sim_copy_settlements(null, ptr::null_mut(), 0), 0);
+        theo_sim_cmd_omen(null, 0, 0, 0);
+        assert_eq!(theo_sim_known_gods(null, 0), 0);
         theo_sim_destroy(null);
     }
 
@@ -557,6 +710,37 @@ mod tests {
         let m = theo_sim_create_match(1, 32, 32, 50);
         theo_sim_get_stats(m, &mut stats);
         assert_eq!(stats.player_count, 32);
+        theo_sim_destroy(m);
+
+        // Two gods, two tribes, each owning its capital region.
+        let m = theo_sim_create_match(5, 96, 96, 1);
+        theo_sim_get_stats(m, &mut stats);
+        assert_eq!(stats.tribe_count, 2);
+        let mut tribes = vec![TheoTribe::default(); 2];
+        assert_eq!(theo_sim_copy_tribes(m, tribes.as_mut_ptr(), 2), 2);
+        assert_eq!((tribes[0].patron, tribes[1].patron), (0, 1));
+        assert_eq!((tribes[0].species, tribes[1].species), (0, 1));
+        let count = theo_sim_settlement_count(m);
+        let mut settlements = vec![TheoSettlement::default(); count as usize];
+        assert_eq!(theo_sim_copy_settlements(m, settlements.as_mut_ptr(), count), 2);
+        let regions_n = theo_sim_region_count(m);
+        let mut regions = vec![TheoRegion::default(); regions_n as usize];
+        theo_sim_copy_regions(m, regions.as_mut_ptr(), regions_n);
+        for st in &settlements {
+            assert_eq!(regions[st.region as usize].owner, st.tribe);
+        }
+        assert_eq!(regions.iter().filter(|r| r.owner != THEO_NO_TRIBE).count(), 2);
+        let mut villagers = vec![TheoVillager::default(); 16];
+        let n = theo_sim_copy_villagers(m, villagers.as_mut_ptr(), 16);
+        assert!(villagers[..n as usize].iter().any(|v| v.tribe == 1 && v.species == 1));
+        // An omen over the capital is accepted.
+        theo_sim_cmd_omen(m, 0, tribes[0].capital_x, tribes[0].capital_y);
+        theo_sim_step(m, 1);
+        assert_eq!(theo_sim_last_rejection(m, &mut rejection), 0);
+        theo_sim_copy_tribes(m, tribes.as_mut_ptr(), 2);
+        assert_ne!(tribes[0].omen, 0);
+        assert_eq!(theo_sim_known_gods(m, 0), 0, "the two tribes start far apart");
+        assert_eq!(theo_sim_known_gods(m, 9), 0);
         theo_sim_destroy(m);
     }
 }

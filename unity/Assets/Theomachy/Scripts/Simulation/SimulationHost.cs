@@ -20,8 +20,9 @@ namespace Theomachy.Simulation
         [Range(16, 256)] public int mapWidth = 96;
         [Range(16, 256)] public int mapHeight = 96;
 
-        [Tooltip("AI rival gods (players 1 and up). They issue no commands yet.")]
-        [Range(0, 31)] public int aiGods = 0;
+        [Tooltip("AI rival gods (players 1 and up), each with its own tribe. They issue no commands yet, " +
+                 "but their tribes live and expand on their own.")]
+        [Range(0, 31)] public int aiGods = 1;
 
         /// <summary>
         /// A world already loaded from a save. When set before Awake, the host
@@ -76,6 +77,7 @@ namespace Theomachy.Simulation
             var previous = Stats;
             Stats = Sim.GetStats();
             RefreshRegions();
+            RefreshTribes();
             UpdateHoveredTile();
             if (Stats.RejectedCommands != previous.RejectedCommands && Sim.TryGetLastRejection(out var r))
             {
@@ -103,6 +105,36 @@ namespace Theomachy.Simulation
         public int HoveredY { get; private set; }
 
         TheoRegion[] _regions;
+        uint[] _shownOwners;
+
+        /// <summary>Bumped whenever any region changes owner, so the map knows to redraw.</summary>
+        public int OwnershipVersion { get; private set; }
+
+        /// <summary>Every tribe in id order; the first <see cref="TribeCount"/> entries are valid.</summary>
+        public TheoTribe[] Tribes => _tribes;
+        public int TribeCount { get; private set; }
+
+        /// <summary>Every settlement (hearth); the first <see cref="SettlementCount"/> entries are valid.</summary>
+        public TheoSettlement[] Settlements => _settlements;
+        public int SettlementCount { get; private set; }
+
+        TheoTribe[] _tribes;
+        TheoSettlement[] _settlements;
+
+        void RefreshTribes()
+        {
+            TribeCount = Sim.CopyTribes(ref _tribes);
+            SettlementCount = Sim.CopySettlements(ref _settlements);
+        }
+
+        /// <summary>The tribe at <paramref name="id"/>, if there is one.</summary>
+        public bool TryGetTribe(uint id, out TheoTribe tribe)
+        {
+            tribe = default;
+            if (_tribes == null || id >= TribeCount) return false;
+            tribe = _tribes[id];
+            return true;
+        }
 
         void RefreshRegions()
         {
@@ -115,6 +147,17 @@ namespace Theomachy.Simulation
             // Populations change every tick; the rest is fixed. A few hundred
             // small structs, so copying every frame is cheap.
             RegionCount = Sim.CopyRegions(ref _regions);
+
+            // Ownership changes when a tribe settles new land or dies out.
+            bool changed = _shownOwners == null || _shownOwners.Length != RegionCount;
+            if (changed) _shownOwners = new uint[RegionCount];
+            for (int i = 0; i < RegionCount; i++)
+            {
+                if (_shownOwners[i] == _regions[i].Owner) continue;
+                _shownOwners[i] = _regions[i].Owner;
+                changed = true;
+            }
+            if (changed) OwnershipVersion++;
         }
 
         void UpdateHoveredTile()
@@ -155,6 +198,8 @@ namespace Theomachy.Simulation
             if (Input.GetKeyDown(KeyCode.F5)) QuickSave();
             if (Input.GetKeyDown(KeyCode.F9)) QuickLoad();
             if (Input.GetKeyDown(KeyCode.F6)) SaveReplay();
+            // An omen over the region under the mouse. Your tribes decide whether to heed it.
+            if (Input.GetKeyDown(KeyCode.O) && HasHoveredTile) Sim.Omen(HoveredX, HoveredY);
 
             // Divine powers. Left click blesses the land, right click creates a villager.
             var cam = Camera.main;

@@ -270,6 +270,31 @@ impl World {
         self.settle(id, from, target, settlers);
     }
 
+    /// Where a tribe's land borders another god's tribe, the believers meet,
+    /// and each god learns of the other through them.
+    pub(crate) fn note_contacts(&mut self, id: TribeId) {
+        let tribe = &self.tribes[id.0 as usize];
+        let mut met = 0u32;
+        for s in &tribe.settlements {
+            for n in &self.map.regions[s.region.0 as usize].neighbours {
+                if let Some(other) = self.region_owner[n.0 as usize] {
+                    met |= 1u32 << self.tribes[other.0 as usize].patron.0 as u32;
+                }
+            }
+        }
+        let patron = tribe.patron;
+        met &= !(1u32 << patron.0 as u32);
+        if met == 0 {
+            return;
+        }
+        self.players[patron.0 as usize].known_gods |= met;
+        for (i, player) in self.players.iter_mut().enumerate() {
+            if met & (1u32 << i as u32) != 0 {
+                player.known_gods |= 1u32 << patron.0 as u32;
+            }
+        }
+    }
+
     /// Founds a settlement in `target` and moves `settlers` people of the
     /// `from` settlement there (the youngest first: they have the most
     /// years ahead of them).
@@ -281,6 +306,7 @@ impl World {
         tribe.housing += HOUSE_CAPACITY; // the settlers' first hut
         tribe.settlements.push(Settlement { region: target, hearth, founded: tick });
         self.region_owner[target.0 as usize] = Some(id);
+        self.note_contacts(id);
         let mut left = settlers;
         for v in self.villagers.iter_mut().rev() {
             if left == 0 {

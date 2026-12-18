@@ -44,6 +44,17 @@ pub struct Player {
     pub kind: PlayerKind,
     /// Always `None` until pantheons are in the rules.
     pub pantheon: Option<PantheonId>,
+    /// The gods this god knows of, one bit per `PlayerId`. A god learns of
+    /// another only through its believers: when one of its tribes comes to
+    /// border a tribe of the other god. Groundwork for the panel of gods met
+    /// so far and for god diplomacy (see the roadmap).
+    pub known_gods: u32,
+}
+
+impl Player {
+    pub fn knows(&self, other: PlayerId) -> bool {
+        self.known_gods & (1u32 << other.0 as u32) != 0
+    }
 }
 
 /// Everything needed to start a match. A replay stores this, so the same
