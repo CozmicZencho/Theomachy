@@ -9,8 +9,8 @@
 //!
 //! Usage:
 //!   theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N]
-//!                      [--scripted] [--record FILE] [--map] [--regions] [--tribes]
-//!   theomachy-headless --replay FILE [--map] [--regions] [--tribes]
+//!                      [--scripted] [--record FILE] [--map] [--regions] [--tribes] [--people]
+//!   theomachy-headless --replay FILE [--map] [--regions] [--tribes] [--people]
 //!   theomachy-headless --bench [--seed N] [--ticks N] [--size N] [--ai-gods N]
 //!                      [--budget-us N]
 //!
@@ -21,7 +21,8 @@
 //! most crowded regions at the end, for tuning the overpopulated modifier.
 //! `--tribes` prints every tribe at the end: its god, species, people,
 //! regions, stockpile, temperament and omen. On `--map`, hearths show their
-//! tribe's number.
+//! tribe's number. `--people` prints, per tribe, its people's average
+//! traits, their most common archetypes and how many carry each quirk.
 //!
 //! `--bench` is the performance benchmark CI runs: by default the largest
 //! map (512x512) with 32 gods and their tribes, for 10,000 ticks with no
@@ -34,6 +35,7 @@
 
 use std::time::{Duration, Instant};
 use theomachy_sim::rng::Rng;
+use theomachy_sim::{Archetype, Quirk, Trait};
 use theomachy_sim::{Command, GameSetup, PlayerId, Replay, Session, Terrain, Tribe, World, SIM_VERSION};
 
 /// How hearths are marked on the `--map`, by tribe id.
@@ -58,6 +60,7 @@ struct Options {
     show_map: bool,
     show_regions: bool,
     show_tribes: bool,
+    show_people: bool,
     bench: bool,
     budget_us: u64,
 }
@@ -67,7 +70,7 @@ fn main() {
     if opts.bench {
         bench(&opts);
     } else if let Some(path) = &opts.replay {
-        play_replay(path, opts.show_map, opts.show_regions, opts.show_tribes);
+        play_replay(path, opts.show_map, opts.show_regions, opts.show_tribes, opts.show_people);
     } else {
         run(&opts);
     }
@@ -117,6 +120,9 @@ fn run(opts: &Options) {
     }
     if opts.show_tribes {
         print_tribes(session.world());
+    }
+    if opts.show_people {
+        print_people(session.world());
     }
 }
 
@@ -223,7 +229,7 @@ fn bench(opts: &Options) {
     println!("OK: within the {:.3} ms/tick budget", ms(budget));
 }
 
-fn play_replay(path: &str, show_map: bool, show_regions: bool, show_tribes: bool) {
+fn play_replay(path: &str, show_map: bool, show_regions: bool, show_tribes: bool, show_people: bool) {
     let bytes = std::fs::read(path).unwrap_or_else(|e| fail(&format!("cannot read {path}: {e}")));
     let replay = Replay::from_bytes(&bytes).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
     let s = &replay.setup;
@@ -244,7 +250,7 @@ fn play_replay(path: &str, show_map: bool, show_regions: bool, show_tribes: bool
         if world.tick % report_every == 0 {
             print_row(world);
         }
-        if (show_map || show_regions || show_tribes) && world.tick == replay.end_tick {
+        if (show_map || show_regions || show_tribes || show_people) && world.tick == replay.end_tick {
             last = Some(world.clone());
         }
     });
@@ -261,6 +267,9 @@ fn play_replay(path: &str, show_map: bool, show_regions: bool, show_tribes: bool
         }
         if show_tribes {
             print_tribes(&world);
+        }
+        if show_people {
+            print_people(&world);
         }
     }
     match report.first_divergence {
@@ -333,6 +342,62 @@ fn print_tribes(world: &World) {
             t.temperament.devotion
         );
     }
+}
+
+/// Per tribe: average traits, the three commonest archetypes, and how many
+/// people carry each quirk.
+fn print_people(world: &World) {
+    let short: Vec<&str> = Trait::ALL.iter().map(|t| &t.name()[..3]).collect();
+    println!("{:>5} {:>6}  {}  archetypes; quirks", "tribe", "people", short.join(" "));
+    for t in &world.tribes {
+        let people: Vec<_> = world.villagers.iter().filter(|v| v.tribe == t.id).collect();
+        if people.is_empty() {
+            continue;
+        }
+        let n = people.len() as u32;
+        let means: Vec<String> = Trait::ALL
+            .iter()
+            .map(|&tr| format!("{:>3}", people.iter().map(|v| v.personality.get(tr)).sum::<u32>() / n))
+            .collect();
+        let mut kinds = [0u32; 13];
+        for v in &people {
+            kinds[v.personality.archetype() as usize] += 1;
+        }
+        let mut ranked: Vec<(u32, usize)> = kinds.iter().enumerate().map(|(i, &c)| (c, i)).collect();
+        ranked.sort_by_key(|&(c, i)| (std::cmp::Reverse(c), i));
+        let top: Vec<String> = ranked
+            .iter()
+            .take(3)
+            .filter(|(c, _)| *c > 0)
+            .map(|&(c, i)| format!("{} {c}", archetype_name(i)))
+            .collect();
+        let quirks: Vec<String> = Quirk::ALL
+            .iter()
+            .map(|&q| (q, people.iter().filter(|v| v.personality.has(q)).count()))
+            .filter(|&(_, c)| c > 0)
+            .map(|(q, c)| format!("{} {c}", q.name()))
+            .collect();
+        println!("{:>5} {:>6}  {}  {}; {}", t.id.0, n, means.join(" "), top.join(", "), quirks.join(", "));
+    }
+}
+
+fn archetype_name(i: usize) -> &'static str {
+    const ALL: [Archetype; 13] = [
+        Archetype::Ordinary,
+        Archetype::Traitorous,
+        Archetype::Opportunist,
+        Archetype::Zealot,
+        Archetype::Firebrand,
+        Archetype::Mystic,
+        Archetype::Gossip,
+        Archetype::Loner,
+        Archetype::Toiler,
+        Archetype::Timid,
+        Archetype::Steadfast,
+        Archetype::Seeker,
+        Archetype::Skeptic,
+    ];
+    ALL[i].name()
 }
 
 fn print_map(world: &World) {
@@ -411,6 +476,7 @@ fn parse_args() -> Options {
         show_map: false,
         show_regions: false,
         show_tribes: false,
+        show_people: false,
         bench: false,
         budget_us: DEFAULT_BUDGET_US,
     };
@@ -440,6 +506,7 @@ fn parse_args() -> Options {
             "--map" => opts.show_map = true,
             "--regions" => opts.show_regions = true,
             "--tribes" => opts.show_tribes = true,
+            "--people" => opts.show_people = true,
             "--record" => opts.record = Some(args.next().unwrap_or_else(|| usage())),
             "--replay" => opts.replay = Some(args.next().unwrap_or_else(|| usage())),
             _ => usage(),
@@ -467,8 +534,8 @@ fn fail(message: &str) -> ! {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N] [--scripted] [--record FILE] [--map] [--regions] [--tribes]\n       \
-         theomachy-headless --replay FILE [--map] [--regions] [--tribes]\n       \
+        "usage: theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N] [--scripted] [--record FILE] [--map] [--regions] [--tribes] [--people]\n       \
+         theomachy-headless --replay FILE [--map] [--regions] [--tribes] [--people]\n       \
          theomachy-headless --bench [--seed N] [--ticks N] [--size N] [--ai-gods N] [--budget-us N]"
     );
     std::process::exit(2);

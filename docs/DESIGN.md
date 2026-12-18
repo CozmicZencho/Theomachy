@@ -45,6 +45,36 @@ and a god's only lever is an omen the tribe may heed or ignore.
 
 ## The ideas
 
+### Personalities — built in 0.5.2 (Cozmic, Dec 18)
+
+Every person is someone. Eight integer traits, 0 to 100: loyalty, ambition,
+piety, sociability, boldness, diligence, curiosity and temper. They come
+from three places:
+
+- **Inherited.** A child's inborn *nature* is the mean of its parents',
+  pulled a fifth of the way toward its species' leaning, plus a mutation
+  large enough that siblings differ. Only nature passes on, never scars, so
+  a famine marks one generation and not every generation after it.
+- **Species-leaning, overlapping.** Each species has a mean and spread per
+  trait (`SPECIES[..].personality`): Saurans lean loyal, devout, diligent
+  and reserved; Humans lean sociable, curious and ambitious. The spreads
+  are wide, so a reserved Human and a chatty Sauran both happen.
+- **Rare and innate.** About 1 birth in 40 brings a quirk neither parent
+  had (tireless, long-lived, silver-tongued, iron-willed, visionary), and
+  each parent's innate quirk passes on about a third of the time, so they
+  run in families.
+- **Learned.** Life leaves quirks that also shift the person's current
+  traits: famine-scarred (hoards food, trusts the god less), miracle-touched
+  (saw a blessing), plague survivor (wants room), bereaved (lost a parent),
+  wanderer (founded a settlement), godmade (created by a god). Later
+  micro versions add more (converts, raiders, dream witnesses).
+
+Named characters (traitorous, opportunist, zealot, firebrand, mystic,
+gossip, loner, toiler, timid, steadfast, seeker, skeptic) are read from
+the trait mix for the UI; the rules read the traits, never the name. Small
+founding groups drift apart, so one tribe can turn out mostly opportunists
+and its neighbour mostly zealots.
+
 ### Unity UI + Rust backend — in place
 Rust owns all state and rules (`core/sim`); Unity renders and forwards input
 through the C ABI (`core/ffi`). Keep it that way: when a feature needs new

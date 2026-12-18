@@ -17,6 +17,7 @@
 pub mod clock;
 pub mod input;
 pub mod map;
+pub mod personality;
 pub mod player;
 pub mod region;
 pub mod replay;
@@ -29,6 +30,7 @@ pub mod tribe;
 pub use clock::Clock;
 pub use input::{Input, RejectReason, Rejection};
 pub use map::{Island, IslandId, Map, Resource, Terrain, Tile};
+pub use personality::{Archetype, Personality, Quirk, QuirkKind, Trait};
 pub use player::{GameSetup, PantheonId, Player, PlayerId, PlayerKind, PlayerSetup, MAX_PLAYERS};
 pub use region::{Region, RegionId};
 pub use replay::{Replay, ReplayError, ReplayReport};
@@ -46,7 +48,7 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 8;
+pub const SIM_VERSION: u32 = 9;
 
 use serde::{Deserialize, Serialize};
 
@@ -111,6 +113,17 @@ pub const OMEN_FAITH_COST: u32 = 15;
 pub const OMEN_TICKS: u64 = 3_000;
 /// Tiles a blessing reaches in each direction (a 5x5 square).
 pub const BLESS_RADIUS: i32 = 2;
+/// People within this many tiles of a blessing see it happen.
+pub const MIRACLE_SIGHT: i32 = 6;
+/// Hunger at which a person is scarred by famine (three quarters of the way
+/// to starving).
+pub const FAMINE_HUNGER: u16 = 450;
+/// A person who lived through sickness in their settlement takes it to
+/// heart with chance 1 in this.
+pub const PLAGUE_MARK_ODDS: u32 = 3;
+/// Parents must be at least this many percent of their species' shortest
+/// lifespan old (when the settlement has two such adults).
+pub const ADULT_AGE_PERCENT: u32 = 15;
 
 /// What a god wants to do. It reaches the world wrapped in an [`Input`] that
 /// says who sent it and for which tick; the world validates it first.
@@ -156,6 +169,22 @@ pub struct Villager {
     pub hunger: u16,
     pub age: u32,
     pub lifespan: u32,
+    /// What this person is like: traits and quirks, inherited, rare and
+    /// learned. See [`personality`].
+    pub personality: Personality,
+    /// The ids of their two parents; 0 for founders and people a god made.
+    pub parents: [u32; 2],
+}
+
+/// How a person came into the world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Origin {
+    /// One of a tribe's first people.
+    Founder,
+    /// Made by a god's own hand.
+    Godmade,
+    /// Born to these two people (indexes into `World::villagers`).
+    Child(usize, usize),
 }
 
 impl Villager {
@@ -306,7 +335,7 @@ impl World {
         for t in 0..world.tribes.len() {
             let Some(capital) = world.tribes[t].capital().cloned() else { continue };
             for _ in 0..STARTING_VILLAGERS {
-                world.spawn_villager(TribeId(t as u32), capital.region, capital.hearth);
+                world.spawn_villager(TribeId(t as u32), capital.region, capital.hearth, Origin::Founder);
             }
         }
         for t in 0..world.tribes.len() {
@@ -392,14 +421,17 @@ impl World {
 
         let census = self.census();
         let mut alive = Vec::with_capacity(self.villagers.len());
+        let mut dead = Vec::new();
         for mut v in std::mem::take(&mut self.villagers) {
             if self.update_villager(&mut v, &census) {
                 alive.push(v);
             } else {
                 self.stats.deaths += 1;
+                dead.push(v.id);
             }
         }
         self.villagers = alive;
+        self.mourn(&mut dead);
 
         if self.tick % BERRY_REGROW_INTERVAL == 0 {
             self.regrow_berries();
@@ -437,7 +469,7 @@ impl World {
                     .filter(|&t| self.tribes[t.0 as usize].patron == input.player)
                     .ok_or(RejectReason::NotYourLand)?;
                 self.spend_faith(input.player, SPAWN_FAITH_COST)?;
-                self.spawn_villager(tribe, region, (x, y));
+                self.spawn_villager(tribe, region, (x, y), Origin::Godmade);
             }
             Command::Bless { x, y } => {
                 if !self.map.in_bounds(x, y) {
@@ -456,6 +488,16 @@ impl World {
                 self.spend_faith(input.player, BLESS_FAITH_COST)?;
                 for (tx, ty) in grass {
                     self.map.set_terrain(tx, ty, Terrain::Berries);
+                }
+                // Whoever sees it may never forget it: the devout surely,
+                // the doubting by half.
+                for v in &mut self.villagers {
+                    if (v.x - x).abs() <= MIRACLE_SIGHT && (v.y - y).abs() <= MIRACLE_SIGHT {
+                        let odds = 50 + v.personality.get(Trait::Piety) / 2;
+                        if self.rng.chance(odds, 100) {
+                            v.personality.learn(Quirk::MiracleTouched);
+                        }
+                    }
                 }
             }
             Command::Omen { x, y } => {
@@ -500,12 +542,28 @@ impl World {
         }
     }
 
-    fn spawn_villager(&mut self, tribe: TribeId, home: RegionId, (x, y): (i32, i32)) {
+    fn spawn_villager(&mut self, tribe: TribeId, home: RegionId, (x, y): (i32, i32), origin: Origin) {
         let id = self.next_villager_id;
         self.next_villager_id += 1;
         let species = self.tribes[tribe.0 as usize].species;
         let traits = species.traits();
-        let lifespan = traits.min_lifespan + self.rng.below(traits.lifespan_spread);
+        let mut lifespan = traits.min_lifespan + self.rng.below(traits.lifespan_spread);
+        let (personality, parents) = match origin {
+            Origin::Founder => (Personality::roll(species, &mut self.rng), [0, 0]),
+            Origin::Godmade => {
+                let mut p = Personality::roll(species, &mut self.rng);
+                p.learn(Quirk::Godmade);
+                (p, [0, 0])
+            }
+            Origin::Child(a, b) => {
+                let (pa, pb) = (&self.villagers[a], &self.villagers[b]);
+                let ids = [pa.id, pb.id];
+                (Personality::inherit(&pa.personality, &pb.personality, species, &mut self.rng), ids)
+            }
+        };
+        if personality.has(Quirk::LongLived) {
+            lifespan += lifespan / 4;
+        }
         self.villagers.push(Villager {
             id,
             species,
@@ -522,6 +580,8 @@ impl World {
             hunger: self.rng.below(EAT_AT_HUNGER as u32) as u16,
             age: 0,
             lifespan,
+            personality,
+            parents,
         });
         self.stats.births += 1;
     }
@@ -547,6 +607,9 @@ impl World {
         if v.hunger >= EAT_AT_HUNGER && stockpile.food > 0 {
             stockpile.food -= 1;
             v.hunger = 0;
+        }
+        if v.hunger >= FAMINE_HUNGER {
+            v.personality.learn(Quirk::FamineScarred);
         }
         if v.hunger >= STARVE_AT_HUNGER || v.age >= v.lifespan {
             return false;
@@ -588,8 +651,10 @@ impl World {
         let s = self.tribes[v.tribe.0 as usize].stockpile;
         let people = census.tribe_people[v.tribe.0 as usize];
         let hungry_tribe = s.food < 10 + people * 4;
+        // Those who have starved once gather food long after the rest stop.
+        let hoarder = v.personality.has(Quirk::FamineScarred) && s.food < people * 8;
         v.job = match v.id % 4 {
-            _ if hungry_tribe => Resource::Food,
+            _ if hungry_tribe || hoarder => Resource::Food,
             2 if s.wood < HOUSE_WOOD_COST * 3 => Resource::Wood,
             3 if s.stone < HOUSE_STONE_COST * 3 => Resource::Stone,
             _ => Resource::Food,
@@ -620,7 +685,7 @@ impl World {
         match v.activity {
             Activity::Walking => {
                 v.activity = Activity::Gathering;
-                v.work_left = GATHER_TICKS;
+                v.work_left = gather_ticks(&v.personality);
             }
             Activity::Returning => {
                 if let Some((resource, amount)) = v.carrying.take() {
@@ -706,10 +771,49 @@ impl World {
             let reserve = population * 2;
             // It takes two: a tribe of one has no children.
             if population >= 2 && population < tribe.housing && tribe.stockpile.food >= cost + reserve {
-                tribe.stockpile.food -= cost;
-                self.spawn_villager(TribeId(t as u32), home.region, home.hearth);
+                let Some((a, b)) = self.choose_parents(TribeId(t as u32), home.region) else { continue };
+                self.tribes[t].stockpile.food -= cost;
+                self.spawn_villager(TribeId(t as u32), home.region, home.hearth, Origin::Child(a, b));
             }
         }
+    }
+
+    /// Two parents for a child born at `region`: adults living there if
+    /// there are two, else any two of the tribe, picked at random.
+    fn choose_parents(&mut self, tribe: TribeId, region: RegionId) -> Option<(usize, usize)> {
+        let adult_age = self.tribes[tribe.0 as usize].species.traits().min_lifespan * ADULT_AGE_PERCENT / 100;
+        let mut pool: Vec<usize> = (0..self.villagers.len())
+            .filter(|&i| {
+                let v = &self.villagers[i];
+                v.tribe == tribe && v.home == region && v.age >= adult_age
+            })
+            .collect();
+        if pool.len() < 2 {
+            pool = (0..self.villagers.len()).filter(|&i| self.villagers[i].tribe == tribe).collect();
+        }
+        if pool.len() < 2 {
+            return None;
+        }
+        let a = self.rng.below(pool.len() as u32) as usize;
+        let mut b = self.rng.below(pool.len() as u32 - 1) as usize;
+        if b >= a {
+            b += 1;
+        }
+        Some((pool[a], pool[b]))
+    }
+
+    /// Children of the people who died (ids in `dead`) mourn them.
+    fn mourn(&mut self, dead: &mut Vec<u32>) {
+        if dead.is_empty() {
+            return;
+        }
+        dead.sort_unstable();
+        for v in &mut self.villagers {
+            if v.parents.iter().any(|p| *p != 0 && dead.binary_search(p).is_ok()) {
+                v.personality.learn(Quirk::Bereaved);
+            }
+        }
+        dead.clear();
     }
 
     /// Sickness spreads where people are packed: each person living in a
@@ -720,16 +824,31 @@ impl World {
         if census.crowding.iter().all(|&c| c == 0) {
             return;
         }
-        let mut dead = 0;
+        let mut dead = Vec::new();
+        let mut struck = vec![false; census.crowding.len()];
         let rng = &mut self.rng;
         self.villagers.retain(|v| {
             let level = census.crowding.get(v.home.0 as usize).copied().unwrap_or(0) as u32;
             let sick = level > 0 && rng.chance(level, SICKNESS_ODDS);
-            dead += sick as u32;
+            if sick {
+                dead.push(v.id);
+                struck[v.home.0 as usize] = true;
+            }
             !sick
         });
-        self.stats.deaths += dead;
-        self.stats.crowding_deaths += dead;
+        if dead.is_empty() {
+            return;
+        }
+        // Those who saw their neighbours die of it may take it to heart.
+        for v in &mut self.villagers {
+            if struck[v.home.0 as usize] && self.rng.chance(1, PLAGUE_MARK_ODDS) {
+                v.personality.learn(Quirk::PlagueSurvivor);
+            }
+        }
+        let n = dead.len() as u32;
+        self.stats.deaths += n;
+        self.stats.crowding_deaths += n;
+        self.mourn(&mut dead);
     }
 
     /// The tribe's settlement with the fewest residents per land tile; the
@@ -796,6 +915,13 @@ impl World {
             h.u32(v.hunger as u32);
             h.u32(v.age);
             h.u32(v.lifespan);
+            for (t, n) in v.personality.traits.into_iter().zip(v.personality.nature) {
+                h.u32(t as u32);
+                h.u32(n as u32);
+            }
+            h.u32(v.personality.quirks);
+            h.u32(v.parents[0]);
+            h.u32(v.parents[1]);
         }
         h.u32(self.tribes.len() as u32);
         for tribe in &self.tribes {
@@ -831,6 +957,17 @@ impl World {
         h.u32(self.stats.crowding_deaths);
         h.0
     }
+}
+
+/// How long a person works a tile: [`GATHER_TICKS`] for a person of
+/// middling diligence (50), from half that for the most diligent to half
+/// again for the laziest, and a third less for the tireless.
+pub fn gather_ticks(p: &Personality) -> u16 {
+    let mut ticks = GATHER_TICKS as u32 * (150 - p.get(Trait::Diligence)) / 100;
+    if p.has(Quirk::Tireless) {
+        ticks = ticks * 2 / 3;
+    }
+    ticks.max(1) as u16
 }
 
 /// What the tribe's next house costs in (wood, stone), if it can afford
@@ -1175,9 +1312,9 @@ mod tests {
         let mut w = World::new(12, 64, 64);
         let capital = w.tribes[0].capital().unwrap().clone();
         let land = w.map.regions[capital.region.0 as usize].land_tiles;
-        // Three times what humans tolerate, all at one hearth.
-        for _ in 0..land * 60 / 100 {
-            w.spawn_villager(TribeId(0), capital.region, capital.hearth);
+        // Six times what humans tolerate, all at one hearth.
+        for _ in 0..land * 120 / 100 {
+            w.spawn_villager(TribeId(0), capital.region, capital.hearth, Origin::Founder);
         }
         w.tribes[0].stockpile.food = 100_000;
         assert_eq!(w.census().crowding[capital.region.0 as usize], 3);
@@ -1198,7 +1335,7 @@ mod tests {
         let capital = calm.tribes[0].capital().unwrap().clone();
         let land = packed.map.regions[capital.region.0 as usize].land_tiles;
         for _ in 0..land * 60 / 100 {
-            packed.spawn_villager(TribeId(0), capital.region, capital.hearth);
+            packed.spawn_villager(TribeId(0), capital.region, capital.hearth, Origin::Founder);
         }
         // Compare the same five founders, with no food to eat.
         for w in [&mut calm, &mut packed] {
@@ -1211,12 +1348,66 @@ mod tests {
                 assert!(b >= a);
             }
         }
-        run(&mut calm, 60);
-        run(&mut packed, 60);
+        // Keep the larder bare, so nobody eats what others bring home.
+        for _ in 0..60 {
+            for w in [&mut calm, &mut packed] {
+                w.tribes[0].stockpile.food = 0;
+                w.step(&[]);
+            }
+        }
         let total = |w: &World| -> u32 {
             w.villagers.iter().filter(|v| v.id <= STARTING_VILLAGERS).map(|v| v.hunger as u32).sum()
         };
         assert!(total(&packed) > total(&calm));
+    }
+
+    #[test]
+    fn people_are_born_of_parents_and_marked_by_life() {
+        let mut w = World::from_setup(&GameSetup::with_ai_gods(7, 96, 96, 1));
+        assert!(w.villagers.iter().all(|v| v.parents == [0, 0]), "founders have no parents");
+        run(&mut w, 8_000);
+        let children: Vec<&Villager> = w.villagers.iter().filter(|v| v.parents != [0, 0]).collect();
+        assert!(!children.is_empty(), "nobody was born");
+        for c in &children {
+            assert_ne!(c.parents[0], c.parents[1], "a child of one parent");
+            assert!(c.parents.iter().all(|&p| p < c.id), "parents are older than the child");
+        }
+        // Settlers learned to wander.
+        assert!(w.villagers.iter().any(|v| v.personality.has(Quirk::Wanderer)));
+        // Not everyone is the same.
+        let mut kinds: Vec<Archetype> = w.villagers.iter().map(|v| v.personality.archetype()).collect();
+        kinds.sort_by_key(|a| *a as u8);
+        kinds.dedup();
+        assert!(kinds.len() >= 4, "only {} kinds of people", kinds.len());
+    }
+
+    #[test]
+    fn miracles_and_divine_creation_leave_marks() {
+        let mut w = World::new(3, 64, 64);
+        let (hx, hy) = w.tribes[0].capital().unwrap().hearth;
+        w.map.set_terrain(hx + 1, hy, Terrain::Grass);
+        assert!(w.villagers.iter().all(|v| !v.personality.has(Quirk::MiracleTouched)));
+        let rejected = w.step(&[
+            input(&w, P0, 0, Command::Bless { x: hx, y: hy }),
+            input(&w, P0, 1, Command::SpawnVillager { x: hx, y: hy }),
+        ]);
+        assert!(rejected.is_empty());
+        assert!(w.villagers.iter().any(|v| v.personality.has(Quirk::MiracleTouched)), "nobody saw it");
+        let made: Vec<&Villager> = w.villagers.iter().filter(|v| v.personality.has(Quirk::Godmade)).collect();
+        assert_eq!(made.len(), 1, "one person made by the god");
+        assert_eq!(made[0].parents, [0, 0]);
+    }
+
+    #[test]
+    fn diligent_people_work_faster() {
+        let mut lazy = Personality { traits: [50; 8], ..Default::default() };
+        lazy.traits[Trait::Diligence as usize] = 0;
+        let mut keen = lazy;
+        keen.traits[Trait::Diligence as usize] = 100;
+        assert_eq!(gather_ticks(&Personality { traits: [50; 8], ..Default::default() }), GATHER_TICKS);
+        assert!(gather_ticks(&keen) < GATHER_TICKS && GATHER_TICKS < gather_ticks(&lazy));
+        keen.quirks = Quirk::Tireless.bit();
+        assert!(gather_ticks(&keen) < GATHER_TICKS / 2);
     }
 
     #[test]

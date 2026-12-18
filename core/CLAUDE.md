@@ -31,6 +31,9 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
     housing, temperament, omen), `Settlement` (one per owned region, with a
     hearth) and starting placement. Tribes decide for themselves; no command
     orders a tribe (the NPC-autonomy pillar in `docs/DESIGN.md`).
+  - `personality.rs`: `Personality` (eight integer `Trait`s, inborn
+    `nature`, `Quirk` bits), inheritance with species leaning and
+    mutation, learned quirks, and `Archetype` names read from trait mixes.
   - `clock.rs`: turns wall time into ticks (pause and speed).
   - `rng.rs`: `Rng` (ChaCha8) and `hash2`, a stateless coordinate hash for generation.
   - `save.rs`: versioned saves of a `Session` (`THEO` magic, a `u16` format

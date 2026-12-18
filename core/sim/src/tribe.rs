@@ -14,6 +14,7 @@
 //! regions it owns.
 
 use crate::map::{Map, Resource};
+use crate::personality::{Personality, Quirk, Trait};
 use crate::region::RegionId;
 use crate::{
     house_cost, PlayerId, SpeciesId, Stockpile, World, EXPAND_AT_PERCENT, HOUSE_CAPACITY, MIN_SETTLERS,
@@ -135,6 +136,16 @@ pub(crate) fn start_regions(map: &Map, count: usize) -> Vec<RegionId> {
         }
     }
     chosen
+}
+
+/// How keen a person is to leave home for new land.
+pub fn wanderlust(p: &Personality) -> u32 {
+    let mut w = p.get(Trait::Boldness) * 2 + p.get(Trait::Curiosity) + p.get(Trait::Ambition) / 2;
+    if p.has(Quirk::PlagueSurvivor) {
+        w += 50;
+    }
+    // Loyal homebodies hold on to their hearth.
+    w.saturating_sub(p.get(Trait::Loyalty) / 2)
 }
 
 /// How crowded a region is for a species, in percent of what it tolerates:
@@ -314,15 +325,20 @@ impl World {
         tribe.settlements.push(Settlement { region: target, hearth, founded: tick });
         self.region_owner[target.0 as usize] = Some(id);
         self.note_contacts(id);
-        let mut left = settlers;
-        for v in self.villagers.iter_mut().rev() {
-            if left == 0 {
-                break;
-            }
-            if v.tribe == id && v.home == from {
-                v.home = target;
-                left -= 1;
-            }
+        // The restless go first: the bold, the curious, the ambitious, and
+        // those who want room after sickness. Ties go to the youngest.
+        let mut movers: Vec<(u32, u32, usize)> = self
+            .villagers
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.tribe == id && v.home == from)
+            .map(|(i, v)| (wanderlust(&v.personality), v.id, i))
+            .collect();
+        movers.sort_unstable_by_key(|&(w, id, _)| std::cmp::Reverse((w, id)));
+        for &(_, _, i) in movers.iter().take(settlers as usize) {
+            let v = &mut self.villagers[i];
+            v.home = target;
+            v.personality.learn(Quirk::Wanderer);
         }
     }
 }

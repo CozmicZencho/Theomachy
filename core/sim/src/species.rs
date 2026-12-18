@@ -6,6 +6,7 @@
 //! model, and can use a placeholder until real art exists, so new species can
 //! be added and balanced long before they have models.
 
+use crate::personality::Leaning;
 use serde::{Deserialize, Serialize};
 
 /// Which species a creature is. Values are part of the C ABI and saves, so
@@ -36,6 +37,15 @@ pub struct SpeciesTraits {
     /// People per 100 land tiles a region holds before this species counts
     /// it as crowded (the overpopulated modifier, 0.4.3).
     pub crowd_tolerance: u32,
+    /// How this species leans in each personality trait, in
+    /// [`Trait`](crate::Trait) order (loyalty, ambition, piety,
+    /// sociability, boldness, diligence, curiosity, temper). Spreads are
+    /// wide, so species overlap: a leaning is a tendency, not a rule.
+    pub personality: [Leaning; 8],
+}
+
+const fn lean(mean: u8, spread: u8) -> Leaning {
+    Leaning { mean, spread }
 }
 
 /// The trait table, indexed by [`SpeciesId`]. Changing a row changes the
@@ -47,6 +57,18 @@ pub const SPECIES: &[SpeciesTraits] = &[
         lifespan_spread: 3_000,
         birth_food_cost: 15,
         crowd_tolerance: 20,
+        // Restless and talkative: sociable, curious, ambitious; loyalty
+        // and faith vary widely.
+        personality: [
+            lean(50, 45),
+            lean(58, 45),
+            lean(50, 45),
+            lean(62, 45),
+            lean(52, 45),
+            lean(50, 45),
+            lean(60, 45),
+            lean(45, 45),
+        ],
     },
     SpeciesTraits {
         name: "Sauran",
@@ -54,5 +76,17 @@ pub const SPECIES: &[SpeciesTraits] = &[
         lifespan_spread: 4_000,
         birth_food_cost: 20,
         crowd_tolerance: 15,
+        // Patient and clannish: loyal, devout, diligent, less given to
+        // talk or to strangers' ideas, slow to anger but not meek.
+        personality: [
+            lean(66, 37),
+            lean(45, 37),
+            lean(62, 37),
+            lean(38, 37),
+            lean(48, 42),
+            lean(62, 37),
+            lean(40, 37),
+            lean(48, 42),
+        ],
     },
 ];
