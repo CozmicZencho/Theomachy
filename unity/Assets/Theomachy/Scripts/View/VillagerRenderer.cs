@@ -1,6 +1,8 @@
-// Draws each villager as a small coloured square, gliding between tiles.
-// Deliberately simple: swap in sprites or animated models later without
-// touching the simulation.
+// Draws each villager as a small square in its tribe's colour, gliding
+// between tiles, and each settlement's hearth as a larger square. Saurans are
+// drawn as diamonds until they have art. A villager carrying a load is tinted
+// toward what it carries. Deliberately simple: swap in sprites or animated
+// models later without touching the simulation.
 
 using System.Collections.Generic;
 using Theomachy.Native;
@@ -20,7 +22,8 @@ namespace Theomachy.View
         readonly List<Renderer> _renderers = new List<Renderer>();
         MaterialPropertyBlock _props;
         Material _material;
-        Transform _home;
+        readonly List<Transform> _hearths = new List<Transform>();
+        readonly List<Renderer> _hearthRenderers = new List<Renderer>();
 
         static readonly Color EmptyHanded = new Color(1f, 0.92f, 0.75f);
         static readonly Color[] CarryColors =
@@ -36,10 +39,6 @@ namespace Theomachy.View
             _host = GetComponent<SimulationHost>();
             _props = new MaterialPropertyBlock();
             _material = new Material(ShaderLookup.UnlitTinted());
-            if (_host.Sim == null) return;
-
-            _home = MakeQuad("Home", new Color(0.9f, 0.75f, 0.2f), 1.2f);
-            _home.localPosition = new Vector3(_host.Sim.HomeX + 0.5f, _host.Sim.HomeY + 0.5f, 0.5f);
         }
 
         void OnDestroy()
@@ -52,7 +51,7 @@ namespace Theomachy.View
             var sim = _host.Sim;
             if (sim == null) return;
 
-            _home.localPosition = new Vector3(sim.HomeX + 0.5f, sim.HomeY + 0.5f, 0.5f);
+            DrawHearths();
             int count = sim.CopyVillagers(ref _buffer, _host.Stats.Population);
             while (_pool.Count < count)
             {
@@ -77,8 +76,37 @@ namespace Theomachy.View
                 float y = Mathf.Lerp(v.Y, v.NextY, t) + 0.5f;
                 _pool[i].localPosition = new Vector3(x, y, 0f);
 
-                SetTint(_props, CarryColors[(int)v.Carrying & 3]);
+                // Species model placeholder: Saurans (1) are diamonds.
+                _pool[i].localRotation = v.Species == 1 ? Quaternion.Euler(0f, 0f, 45f) : Quaternion.identity;
+                Color tribe = TribeColours.For(v.Tribe);
+                Color tint = v.Carrying == Carrying.Nothing
+                    ? Color.Lerp(tribe, Color.white, 0.15f)
+                    : Color.Lerp(tribe, CarryColors[(int)v.Carrying & 3], 0.5f);
+                SetTint(_props, tint);
                 _renderers[i].SetPropertyBlock(_props);
+            }
+        }
+
+        /// <summary>One square per settlement hearth, in its tribe's colour, darker edged by size.</summary>
+        void DrawHearths()
+        {
+            int count = _host.SettlementCount;
+            var settlements = _host.Settlements;
+            while (_hearths.Count < count)
+            {
+                var q = MakeQuad("Hearth", Color.white, 1.3f);
+                _hearths.Add(q);
+                _hearthRenderers.Add(q.GetComponent<Renderer>());
+            }
+            for (int i = 0; i < _hearths.Count; i++)
+            {
+                bool active = i < count;
+                _hearths[i].gameObject.SetActive(active);
+                if (!active) continue;
+                var s = settlements[i];
+                _hearths[i].localPosition = new Vector3(s.HearthX + 0.5f, s.HearthY + 0.5f, 0.5f);
+                SetTint(_props, Color.Lerp(TribeColours.For(s.Tribe), Color.black, 0.25f));
+                _hearthRenderers[i].SetPropertyBlock(_props);
             }
         }
 

@@ -21,6 +21,11 @@ namespace Theomachy.UI
         Page _screen = Page.Main;
         string _seedText = "12345";
         int _mapSize = DefaultMapSize;
+
+        /// <summary>Rival gods offered on the new-game screen. Each god gets a tribe (0.4).</summary>
+        static readonly string[] RivalChoices = { "0", "1", "2", "3", "5", "7" };
+        static readonly int[] RivalCounts = { 0, 1, 2, 3, 5, 7 };
+        int _rivals = 1; // one rival: two tribes, each following its own god
         string _message;
 
         void Update()
@@ -75,7 +80,7 @@ namespace Theomachy.UI
 
         void DrawNewGame()
         {
-            GUILayout.BeginArea(MenuGui.Column(440, 520));
+            GUILayout.BeginArea(MenuGui.Column(440, 640));
             GUILayout.Label("New World", MenuGui.Subtitle, GUILayout.Height(50));
             GUILayout.Space(16);
 
@@ -96,11 +101,18 @@ namespace Theomachy.UI
                 labels[i] = $"{MapSizes[i].Name}\n{MapSizes[i].Tiles}x{MapSizes[i].Tiles}";
             _mapSize = GUILayout.Toolbar(_mapSize, labels, MenuGui.Button, GUILayout.Height(60));
 
+            GUILayout.Space(16);
+            GUILayout.Label("Rival gods: each god, you included, starts with a tribe that follows it.", MenuGui.Label);
+            _rivals = GUILayout.Toolbar(_rivals, RivalChoices, MenuGui.Button, GUILayout.Height(40));
+
             GUILayout.Space(28);
             if (MenuGui.BigButton("Create World"))
             {
                 int tiles = MapSizes[_mapSize].Tiles;
-                GameFlow.StartNewGame(new NewGameSetup { Seed = seed, MapWidth = tiles, MapHeight = tiles });
+                GameFlow.StartNewGame(new NewGameSetup
+                {
+                    Seed = seed, MapWidth = tiles, MapHeight = tiles, AiGods = RivalCounts[_rivals],
+                });
             }
             GUILayout.Space(8);
             if (MenuGui.BigButton("Back")) Back();

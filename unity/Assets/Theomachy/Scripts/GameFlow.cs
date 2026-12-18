@@ -21,6 +21,8 @@ namespace Theomachy
         public ulong Seed;
         public int MapWidth;
         public int MapHeight;
+        /// <summary>Rival gods (players 1 and up), each with its own tribe.</summary>
+        public int AiGods;
     }
 
     public static class GameFlow
@@ -53,6 +55,7 @@ namespace Theomachy
                 host.seed = setup.Seed;
                 host.mapWidth = setup.MapWidth;
                 host.mapHeight = setup.MapHeight;
+                host.aiGods = setup.AiGods;
             });
         }
 
