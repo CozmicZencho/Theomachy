@@ -149,6 +149,18 @@ fn issue_scripted_commands(session: &mut Session, rng: &mut Rng) {
             let (x, y) = (rng.below(w) as i32, rng.below(h) as i32);
             session.submit(god, Command::Omen { x, y });
         }
+        // A dream to one of its believers about somewhere near their home,
+        // now and then: some true, some false, some about the sea (refused).
+        if rng.chance(1, 3) {
+            let world = session.world();
+            let believers: Vec<_> = world.villagers.iter().filter(|v| v.god == god).collect();
+            if !believers.is_empty() {
+                let v = believers[rng.below(believers.len() as u32) as usize];
+                let (x, y) = (v.x + rng.below(21) as i32 - 10, v.y + rng.below(21) as i32 - 10);
+                let (person, symbol, meaning) = (v.id, rng.below(8) as u8, rng.below(3) as u8);
+                session.submit(god, Command::Dream { person, x, y, symbol, meaning });
+            }
+        }
     }
 }
 
@@ -333,6 +345,7 @@ fn print_tribes(world: &World) {
         world.stats.raids,
         world.stats.raid_deaths
     );
+    println!("dreams found true {}, false {}", world.stats.dreams_true, world.stats.dreams_false);
     println!(
         "{:>5} {:>4} {:>7} {:>6} {:>7} {:>6} {:>6} {:>6} {:>5} {:>5} {:>5} {:>6}  omen",
         "tribe",
@@ -353,6 +366,9 @@ fn print_tribes(world: &World) {
             None => String::from("-"),
             Some(o) => format!("region {} {}", o.region.0, if o.heeded { "heeded" } else { "ignored" }),
         };
+        if let Some(image) = t.image {
+            omen += &format!("; sees its god as a {}", image.name());
+        }
         if let Some(r) = t.last_raid {
             omen += &format!(
                 "; last raid tick {} on tribe {}: {} {} vs {}, loot {}, lost {}/{}",

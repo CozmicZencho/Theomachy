@@ -46,6 +46,10 @@ pub enum RejectReason {
     NoFollowers = 7,
     /// The god has too little faith for this power.
     NotEnoughFaith = 8,
+    /// Nobody by that id is alive.
+    NoSuchPerson = 9,
+    /// No such dream symbol or meaning.
+    UnknownDream = 10,
 }
 
 impl RejectReason {
@@ -59,6 +63,8 @@ impl RejectReason {
             RejectReason::TooLate => "command arrived too late",
             RejectReason::NoFollowers => "no tribe follows you",
             RejectReason::NotEnoughFaith => "not enough faith",
+            RejectReason::NoSuchPerson => "that person is gone",
+            RejectReason::UnknownDream => "no such dream",
         }
     }
 }

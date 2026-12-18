@@ -85,6 +85,11 @@ pub struct Tribe {
     pub last_festival: Option<u64>,
     /// The latest raid it made.
     pub last_raid: Option<crate::decisions::Raid>,
+    /// The latest dream one of its people believed, and how it turned out.
+    pub dream: Option<crate::dreams::Dream>,
+    /// How the tribe pictures its god: the symbol of the first of its god's
+    /// dreams that came true for it (later true dreams replace it).
+    pub image: Option<crate::dreams::Symbol>,
 }
 
 impl Tribe {

@@ -281,6 +281,8 @@ impl World {
             stores: crate::decisions::BASE_STORES,
             last_festival: None,
             last_raid: None,
+            dream: None,
+            image: None,
         });
         id
     }

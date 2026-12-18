@@ -17,6 +17,7 @@
 pub mod ai;
 pub mod clock;
 pub mod decisions;
+pub mod dreams;
 pub mod faith;
 pub mod input;
 pub mod map;
@@ -52,7 +53,7 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 12;
+pub const SIM_VERSION: u32 = 13;
 
 use serde::{Deserialize, Serialize};
 
@@ -140,6 +141,11 @@ pub enum Command {
     /// this god. Each tribe heeds it or not, by its devotion; a heeding tribe
     /// tries to settle toward that region. It is a hint, never an order.
     Omen { x: i32, y: i32 },
+    /// A dream sent to one person (by villager id): a symbol (see
+    /// [`dreams::Symbol`]), a place, and a meaning ([`dreams::Meaning`]).
+    /// The person decides whether to believe it, and others whether to go
+    /// and see.
+    Dream { person: u32, x: i32, y: i32, symbol: u8, meaning: u8 },
 }
 
 /// What a villager is doing. Values are part of the C ABI.
@@ -264,6 +270,9 @@ pub struct Stats {
     pub raids: u32,
     /// Deaths in raids, on both sides.
     pub raid_deaths: u32,
+    /// Dreams checked and found true, or false.
+    pub dreams_true: u32,
+    pub dreams_false: u32,
 }
 
 /// Head counts taken from the villager list: people per tribe and residents
@@ -364,6 +373,8 @@ impl World {
                 stores: decisions::BASE_STORES,
                 last_festival: None,
                 last_raid: None,
+                dream: None,
+                image: None,
             });
             world.region_owner[region.0 as usize] = Some(id);
         }
@@ -479,6 +490,7 @@ impl World {
         }
         self.tribes_decide();
         if self.tick % FAITH_INTERVAL == 0 {
+            self.forget_dreams();
             let census = self.census();
             self.tend_faith(&census);
         }
@@ -567,6 +579,32 @@ impl World {
                     let heeded = self.rng.chance(odds, 100);
                     tribe.omen = Some(Omen { region, from: god, until, heeded });
                 }
+            }
+            Command::Dream { person, x, y, symbol, meaning } => {
+                if !self.map.in_bounds(x, y) {
+                    return Err(RejectReason::OutOfBounds);
+                }
+                let (Some(symbol), Some(meaning)) =
+                    (dreams::Symbol::from_u8(symbol), dreams::Meaning::from_u8(meaning))
+                else {
+                    return Err(RejectReason::UnknownDream);
+                };
+                if self.map.region_at(x, y).is_none() {
+                    return Err(RejectReason::NoLandNearby);
+                }
+                let dreamer =
+                    self.villagers.iter().position(|v| v.id == person).ok_or(RejectReason::NoSuchPerson)?;
+                self.spend_faith(input.player, dreams::DREAM_FAITH_COST)?;
+                let dream = dreams::Dream {
+                    from: input.player,
+                    dreamer: person,
+                    symbol,
+                    place: (x, y),
+                    meaning,
+                    tick: self.tick,
+                    outcome: dreams::Outcome::Pending,
+                };
+                self.send_dream(input.player, dreamer, dream);
             }
         }
         Ok(())
@@ -984,6 +1022,20 @@ impl World {
                 }
             }
             h.u32(tribe.stores);
+            h.u32(tribe.image.map_or(0, |s| s as u32 + 1));
+            match tribe.dream {
+                None => h.u32(0),
+                Some(d) => {
+                    h.u32(1 + d.outcome as u32);
+                    h.u32(d.from.0 as u32);
+                    h.u32(d.dreamer);
+                    h.u32(d.symbol as u32);
+                    h.u32(d.place.0 as u32);
+                    h.u32(d.place.1 as u32);
+                    h.u32(d.meaning as u32);
+                    h.u64(d.tick);
+                }
+            }
             h.u64(tribe.last_festival.map_or(u64::MAX, |t| t));
             match tribe.last_raid {
                 None => h.u32(0),
@@ -1010,6 +1062,8 @@ impl World {
         h.u32(self.stats.festivals);
         h.u32(self.stats.raids);
         h.u32(self.stats.raid_deaths);
+        h.u32(self.stats.dreams_true);
+        h.u32(self.stats.dreams_false);
         h.0
     }
 }

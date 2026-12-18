@@ -136,10 +136,12 @@ pub enum Quirk {
     Veteran = 12,
     /// Learned. Their home was raided.
     Raided = 13,
+    /// Learned. Saw a god's dream come true.
+    DreamWitness = 14,
 }
 
 impl Quirk {
-    pub const ALL: [Quirk; 14] = [
+    pub const ALL: [Quirk; 15] = [
         Quirk::Tireless,
         Quirk::LongLived,
         Quirk::SilverTongued,
@@ -154,6 +156,7 @@ impl Quirk {
         Quirk::Convert,
         Quirk::Veteran,
         Quirk::Raided,
+        Quirk::DreamWitness,
     ];
 
     /// The innate quirks, which a child can be born with.
@@ -188,6 +191,7 @@ impl Quirk {
             Quirk::Convert => "Convert",
             Quirk::Veteran => "Veteran",
             Quirk::Raided => "Raided",
+            Quirk::DreamWitness => "Dream witness",
         }
     }
 
@@ -205,6 +209,7 @@ impl Quirk {
             Quirk::Convert => [-5, 0, 0, 0, 0, 0, 5, 0],
             Quirk::Veteran => [0, 5, 0, 0, 6, 0, 0, 6],
             Quirk::Raided => [6, 0, 0, 0, 0, 0, -3, 8],
+            Quirk::DreamWitness => [0, 0, 10, 0, 0, 0, 8, 0],
             _ => [0; TRAIT_COUNT],
         }
     }

@@ -65,6 +65,8 @@ pub enum Task {
     Visit = 4,
     /// Wandering off to see what is out there.
     Explore = 5,
+    /// Going to see whether a dream was true.
+    CheckDream = 6,
 }
 
 /// One thing a person could do next.
@@ -294,6 +296,7 @@ impl World {
             Task::Pray => (Activity::Praying, PRAY_TICKS),
             Task::Talk | Task::Visit => (Activity::Talking, TALK_TICKS),
             Task::Explore => (Activity::Idle, 0),
+            Task::CheckDream => return self.check_dream(v),
         };
         v.activity = activity;
         v.work_left = ticks;

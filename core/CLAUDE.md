@@ -45,6 +45,9 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
   - `decisions.rs`: what a tribe decides as a whole: its `Mood` (read
     from its people), festivals, raids (`Raid`, resolved in one step) and
     how much food per person it banks (`Tribe::stores`).
+  - `dreams.rs`: dream omens: `Symbol`, `Meaning`, `Dream` (per tribe,
+    with its `Outcome`), who believes and who goes to check, and what a
+    true or false dream does. `Tribe::image` is how a tribe pictures its god.
   - `clock.rs`: turns wall time into ticks (pause and speed).
   - `rng.rs`: `Rng` (ChaCha8) and `hash2`, a stateless coordinate hash for generation.
   - `save.rs`: versioned saves of a `Session` (`THEO` magic, a `u16` format
