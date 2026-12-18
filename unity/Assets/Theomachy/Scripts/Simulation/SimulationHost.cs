@@ -39,10 +39,14 @@ namespace Theomachy.Simulation
         /// </summary>
         [NonSerialized] public Rect UiRect;
 
+        /// <summary>Where the person window is (empty when it is closed). Clicks there skip the map too.</summary>
+        [NonSerialized] public Rect PersonWindowRect;
+
         bool MouseOverUi()
         {
             var m = Input.mousePosition;
-            return UiRect.Contains(new Vector2(m.x, Screen.height - m.y));
+            var p = new Vector2(m.x, Screen.height - m.y);
+            return UiRect.Contains(p) || PersonWindowRect.Contains(p);
         }
 
         public NativeSim Sim { get; private set; }
@@ -206,9 +210,20 @@ namespace Theomachy.Simulation
         public bool HasPerson { get; private set; }
         public TheoPerson Person { get; private set; }
 
-        /// <summary>The dream the panel's picker is set to; D sends it.</summary>
+        /// <summary>The dream the person window's picker is set to.</summary>
         [NonSerialized] public DreamSymbol PickedSymbol = DreamSymbol.Wolf;
         [NonSerialized] public DreamMeaning PickedMeaning = DreamMeaning.Food;
+
+        /// <summary>
+        /// While true, the next left click on the map picks the dream's place
+        /// instead of blessing. Set by the person window's "Choose place" button.
+        /// </summary>
+        [NonSerialized] public bool ChoosingDreamPlace;
+
+        /// <summary>The place the dream points to, once chosen.</summary>
+        public bool HasDreamPlace { get; private set; }
+        public int DreamX { get; private set; }
+        public int DreamY { get; private set; }
 
         void RefreshPerson()
         {
@@ -224,7 +239,10 @@ namespace Theomachy.Simulation
         /// <summary>Picks the person nearest a tile (within one tile), or clears the pick.</summary>
         public void SelectPersonAt(int x, int y)
         {
-            SelectedPerson = Sim.PersonNear(x, y, 1);
+            uint picked = Sim.PersonNear(x, y, 1);
+            // Shift+click on empty ground keeps the window on whoever it shows.
+            if (picked == 0) return;
+            SelectedPerson = picked;
             RefreshPerson();
         }
 
@@ -232,16 +250,19 @@ namespace Theomachy.Simulation
         {
             SelectedPerson = 0;
             HasPerson = false;
+            ChoosingDreamPlace = false;
+            HasDreamPlace = false;
         }
 
         /// <summary>
-        /// Sends the picked person the picked dream about the tile under the mouse.
+        /// Sends the picked person the picked dream about the chosen place.
         /// The sim decides whether it is allowed, and the person whether to believe it.
         /// </summary>
         public void SendDream()
         {
-            if (Sim == null || SelectedPerson == 0 || !HasHoveredTile) return;
-            Sim.Dream(SelectedPerson, HoveredX, HoveredY, PickedSymbol, PickedMeaning);
+            if (Sim == null || SelectedPerson == 0 || !HasDreamPlace) return;
+            Sim.Dream(SelectedPerson, DreamX, DreamY, PickedSymbol, PickedMeaning);
+            HasDreamPlace = false;
         }
 
         void HandleInput()
@@ -256,11 +277,10 @@ namespace Theomachy.Simulation
             if (Input.GetKeyDown(KeyCode.F6)) SaveReplay();
             // An omen over the region under the mouse. Your tribes decide whether to heed it.
             if (Input.GetKeyDown(KeyCode.O) && HasHoveredTile) Sim.Omen(HoveredX, HoveredY);
-            // A dream to the picked person about the place under the mouse.
-            if (Input.GetKeyDown(KeyCode.D) && HasHoveredTile && !MouseOverUi()) SendDream();
 
             // Divine powers. Left click blesses the land, right click creates a villager.
-            // Shift + left click picks the person there instead (for their card and dreams).
+            // Shift + left click picks the person there instead (for their card and dreams),
+            // and while choosing a dream's place, left click picks that place.
             var cam = Camera.main;
             if (cam == null || GUIUtility.hotControl != 0 || MouseOverUi()) return;
             bool left = Input.GetMouseButtonDown(0);
@@ -272,6 +292,13 @@ namespace Theomachy.Simulation
             if (x < 0 || y < 0 || x >= Sim.Width || y >= Sim.Height) return;
             bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
             if (left && shift) SelectPersonAt(x, y);
+            else if (left && ChoosingDreamPlace)
+            {
+                DreamX = x;
+                DreamY = y;
+                HasDreamPlace = true;
+                ChoosingDreamPlace = false;
+            }
             else if (left) Sim.Bless(x, y);
             if (create) Sim.SpawnVillager(x, y);
         }

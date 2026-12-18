@@ -3,10 +3,11 @@
 //
 // The panel collapses to a one-line bar (the button at its top right, or
 // Tab), and each section (World, Faith and gods, Tribes, Region, Controls)
-// folds open or shut on its own. The Person section is the card of whoever
-// was picked with Shift+click (traits, quirks, faith, needs) and holds the
-// dream picker. What is open is a display preference kept
-// in PlayerPrefs, never in saves. Everything shown comes from the sim.
+// folds open or shut on its own. What is open is a display preference kept
+// in PlayerPrefs, never in saves. Shift+click on a person opens their card
+// in a separate window (traits, quirks, faith, needs, and the dream picker);
+// it can be dragged and closed, and shows whoever was Shift+clicked last.
+// Everything shown comes from the sim.
 
 using Theomachy.Native;
 using Theomachy.Simulation;
@@ -22,12 +23,17 @@ namespace Theomachy.UI
         const float Margin = 10f;
         const string PrefsPrefix = "hud.";
 
-        enum Section { World, Faith, Tribes, Person, Region, Controls }
+        enum Section { World, Faith, Tribes, Region, Controls }
 
-        static readonly string[] SectionNames = { "World", "Faith and gods", "Tribes", "Person", "Region", "Controls" };
+        static readonly string[] SectionNames = { "World", "Faith and gods", "Tribes", "Region", "Controls" };
 
         // Open by default: everything but the key help.
-        static readonly bool[] OpenByDefault = { true, true, true, true, true, false };
+        static readonly bool[] OpenByDefault = { true, true, true, true, false };
+
+        const float PersonWidth = 440f;
+        const int PersonWindowId = 7101;
+        Rect _personWindow = new Rect(0, 0, PersonWidth, 10);
+        bool _personWindowPlaced;
 
         Vector2 _scroll;
 
@@ -81,7 +87,6 @@ namespace Theomachy.UI
                 if (Foldout(Section.World)) DrawWorld();
                 if (Foldout(Section.Faith)) DrawFaith();
                 if (Foldout(Section.Tribes)) DrawTribes();
-                if (Foldout(Section.Person)) DrawPerson();
                 if (Foldout(Section.Region)) DrawRegion();
                 if (Foldout(Section.Controls)) DrawControls();
                 GUILayout.EndScrollView();
@@ -95,6 +100,46 @@ namespace Theomachy.UI
                 _host.UiRect = new Rect(box.x + Margin, box.y + Margin, box.width, box.height);
             }
             GUILayout.EndArea();
+            DrawPersonWindow();
+        }
+
+        /// <summary>
+        /// The picked person's card in its own window, top right at first,
+        /// draggable by its title, closed with its X. Shift+clicking someone
+        /// else shows them in the same window.
+        /// </summary>
+        void DrawPersonWindow()
+        {
+            if (_host.SelectedPerson == 0)
+            {
+                _host.PersonWindowRect = Rect.zero;
+                return;
+            }
+            if (!_personWindowPlaced)
+            {
+                _personWindow = new Rect(Screen.width - PersonWidth - Margin, Margin, PersonWidth, 10);
+                _personWindowPlaced = true;
+            }
+            // Height 10 + ExpandHeight(false): the window fits its content each frame.
+            _personWindow.height = 10;
+            _personWindow = GUILayout.Window(PersonWindowId, _personWindow, DrawPersonContents,
+                $"Person #{_host.SelectedPerson}", GUILayout.Width(PersonWidth), GUILayout.ExpandHeight(false));
+            // Keep it on screen.
+            _personWindow.x = Mathf.Clamp(_personWindow.x, 0, Mathf.Max(0, Screen.width - _personWindow.width));
+            _personWindow.y = Mathf.Clamp(_personWindow.y, 0, Mathf.Max(0, Screen.height - 40));
+            _host.PersonWindowRect = _personWindow;
+        }
+
+        void DrawPersonContents(int id)
+        {
+            // The close button sits in the title bar's right corner.
+            if (GUI.Button(new Rect(_personWindow.width - 26, 2, 22, 16), "X"))
+            {
+                _host.ClearPerson();
+                return;
+            }
+            DrawPerson();
+            GUI.DragWindow(new Rect(0, 0, _personWindow.width - 30, 20));
         }
 
         /// <summary>Always shown: tick, pause and speed, and the collapse button.</summary>
@@ -189,9 +234,7 @@ namespace Theomachy.UI
         {
             if (!_host.HasPerson)
             {
-                GUILayout.Label(_host.SelectedPerson == 0
-                    ? "Shift + left click a person to see who they are."
-                    : "They have died.", _rich);
+                GUILayout.Label("They have died.", _rich);
                 return;
             }
             var p = _host.Person;
@@ -227,13 +270,21 @@ namespace Theomachy.UI
             GUILayout.Label($"Hunger {p.Hunger} · tired {p.Fatigue / 10}% · lonely {p.Loneliness / 10}% · " +
                             $"wants to pray {p.PrayUrge / 10}%", _rich);
 
-            // The dream picker: a symbol and a meaning here, then D over the map for the place.
-            GUILayout.Label("<b>Send a dream</b> (20 faith): pick a symbol and a meaning, then point at the place and press D.", _rich);
+            // The dream picker: a symbol, a meaning and a place, then Send.
+            GUILayout.Label("<b>Send a dream</b> (20 faith): pick a symbol and a meaning, choose the place on the map, then send.", _rich);
             var symbols = System.Enum.GetNames(typeof(DreamSymbol));
             _host.PickedSymbol = (DreamSymbol)GUILayout.SelectionGrid((int)_host.PickedSymbol, symbols, 4);
             var meanings = new[] { "Food is there", "Settle there", "Danger there" };
             _host.PickedMeaning = (DreamMeaning)GUILayout.SelectionGrid((int)_host.PickedMeaning, meanings, 3);
-            if (GUILayout.Button("Clear pick")) _host.ClearPerson();
+            GUILayout.BeginHorizontal();
+            string place = _host.ChoosingDreamPlace ? "Click the map..."
+                : _host.HasDreamPlace ? $"Place: tile {_host.DreamX}, {_host.DreamY} (change)"
+                : "Choose place on map";
+            if (GUILayout.Button(place)) _host.ChoosingDreamPlace = !_host.ChoosingDreamPlace;
+            GUI.enabled = _host.HasDreamPlace && !_host.ChoosingDreamPlace;
+            if (GUILayout.Button("Send dream", GUILayout.Width(110))) _host.SendDream();
+            GUI.enabled = true;
+            GUILayout.EndHorizontal();
         }
 
         static string Bar(int value)
@@ -277,7 +328,7 @@ namespace Theomachy.UI
             GUILayout.Label("Space pause · 1-5 speed · WASD pan · wheel zoom · Tab hide this panel", _rich);
             GUILayout.Label("Left click: bless land · Right click: create villager on your land", _rich);
             GUILayout.Label("O: send your tribes an omen over the region under the mouse", _rich);
-            GUILayout.Label("Shift + left click: pick a person (their card is in Person) · D: send them the picked dream about the place under the mouse", _rich);
+            GUILayout.Label("Shift + left click: open a person's card (and send them a dream from it)", _rich);
             GUILayout.Label("F5 quicksave · F9 quickload · F6 save replay · R map view · Esc menu", _rich);
         }
 
