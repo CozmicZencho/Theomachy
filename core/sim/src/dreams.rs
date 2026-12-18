@@ -29,7 +29,7 @@
 use crate::ai::Task;
 use crate::personality::{Quirk, Trait};
 use crate::tribe::{Omen, TribeId};
-use crate::{Activity, PlayerId, RegionId, Terrain, World, MOVE_TICKS};
+use crate::{Activity, PlayerId, RegionId, Terrain, World};
 use serde::{Deserialize, Serialize};
 
 pub const DREAM_FAITH_COST: u32 = 20;
@@ -195,7 +195,7 @@ impl World {
             v.task = Task::CheckDream;
             v.path = path;
             v.activity = Activity::Walking;
-            v.move_cooldown = MOVE_TICKS;
+            v.move_progress = 0;
             if v.path.is_empty() {
                 // Already there.
                 let mut v = std::mem::replace(&mut self.villagers[i], placeholder());
@@ -326,7 +326,7 @@ fn placeholder() -> crate::Villager {
         job: crate::Resource::Food,
         carrying: None,
         path: Vec::new(),
-        move_cooldown: 0,
+        move_progress: 0,
         work_left: 0,
         hunger: 0,
         age: 0,

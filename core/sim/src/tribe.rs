@@ -17,8 +17,8 @@ use crate::map::{Map, Resource};
 use crate::personality::{Personality, Quirk, Trait};
 use crate::region::RegionId;
 use crate::{
-    house_cost, PlayerId, SpeciesId, Stockpile, World, EXPAND_AT_PERCENT, HOUSE_CAPACITY, MIN_SETTLERS,
-    SETTLE_FOOD_COST, SETTLE_WHIM, TRIBE_THINK_INTERVAL,
+    house_cost, PlayerId, SpeciesId, Stockpile, World, EXPAND_AT_PERCENT, MIN_SETTLERS, SETTLE_FOOD_COST,
+    SETTLE_WHIM, TRIBE_THINK_INTERVAL,
 };
 use serde::{Deserialize, Serialize};
 
@@ -175,7 +175,7 @@ pub fn wanderlust(p: &Personality) -> u32 {
 ///
 /// [`crowd_tolerance`]: crate::SpeciesTraits::crowd_tolerance
 pub fn crowding_percent(residents: u32, land_tiles: u32, species: SpeciesId) -> u32 {
-    let tolerance = species.traits().crowd_tolerance.max(1) as u64;
+    let tolerance = species.traits().body.crowd_tolerance.max(1) as u64;
     let percent = residents as u64 * 100 * 100 / (land_tiles.max(1) as u64 * tolerance);
     percent.min(u32::MAX as u64) as u32
 }
@@ -355,7 +355,7 @@ impl World {
         let tick = self.tick;
         let tribe = &mut self.tribes[id.0 as usize];
         tribe.stockpile.food -= SETTLE_FOOD_COST;
-        tribe.housing += HOUSE_CAPACITY; // the settlers' first hut
+        tribe.housing += tribe.species.traits().body.per_house; // the settlers' first hut
         tribe.settlements.push(Settlement { region: target, hearth, founded: tick });
         self.region_owner[target.0 as usize] = Some(id);
         self.note_contacts(id);

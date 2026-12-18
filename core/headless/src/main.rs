@@ -13,6 +13,7 @@
 //!   theomachy-headless --replay FILE [--map] [--regions] [--tribes] [--people]
 //!   theomachy-headless --bench [--seed N] [--ticks N] [--size N] [--ai-gods N]
 //!                      [--budget-us N]
+//!   theomachy-headless --species-trial [--seed N] [--ticks N] [--size N] [--seeds N]
 //!
 //! `--scripted` makes every god issue a few commands on a fixed schedule, so
 //! a recording exercises inputs, ordering and validation. `--replay` plays a
@@ -32,11 +33,20 @@
 //! tick (default 6,000: speed 5 runs 160 ticks a second, so each may take
 //! about 6 ms). Single slow ticks are reported but not failed on, since a
 //! shared CI runner can stall for a moment; a whole slow second can't hide.
+//!
+//! `--species-trial` is a balancing tool (`docs/SPECIES.md`), not a CI gate:
+//! each species alone with two tribes, then each pair side by side, over
+//! `--seeds` seeds (default 8, from `--seed`) for `--ticks` (default 20,000)
+//! with no input. It prints, per species, the average people, births,
+//! deaths, food per person and regions held at the end, and each species'
+//! population as a percent of Human's.
 
 use std::time::{Duration, Instant};
 use theomachy_sim::rng::Rng;
 use theomachy_sim::{Archetype, Quirk, Trait};
-use theomachy_sim::{Command, GameSetup, PlayerId, Replay, Session, Terrain, Tribe, World, SIM_VERSION};
+use theomachy_sim::{
+    Command, GameSetup, PlayerId, Replay, Session, SpeciesId, Terrain, Tribe, World, SIM_VERSION, SPECIES,
+};
 
 /// How hearths are marked on the `--map`, by tribe id.
 const TRIBE_MARKS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUV";
@@ -63,12 +73,16 @@ struct Options {
     show_people: bool,
     bench: bool,
     budget_us: u64,
+    species_trial: bool,
+    seeds: u64,
 }
 
 fn main() {
     let opts = parse_args();
     if opts.bench {
         bench(&opts);
+    } else if opts.species_trial {
+        species_trial(&opts);
     } else if let Some(path) = &opts.replay {
         play_replay(path, opts.show_map, opts.show_regions, opts.show_tribes, opts.show_people);
     } else {
@@ -160,6 +174,123 @@ fn issue_scripted_commands(session: &mut Session, rng: &mut Rng) {
                 let (person, symbol, meaning) = (v.id, rng.below(8) as u8, rng.below(3) as u8);
                 session.submit(god, Command::Dream { person, x, y, symbol, meaning });
             }
+        }
+    }
+}
+
+/// What one species ended a trial game with, summed over its tribes.
+#[derive(Default, Clone, Copy)]
+struct SpeciesTally {
+    people: u64,
+    births: u64,
+    deaths: u64,
+    food: u64,
+    regions: u64,
+    games: u64,
+}
+
+/// Plays one game per seed with the given species seated in turn, and adds
+/// each species' end state to `tally`.
+fn trial(opts: &Options, seats: &[SpeciesId], tally: &mut [SpeciesTally]) {
+    for k in 0..opts.seeds {
+        let seed = opts.seed.wrapping_add(k);
+        let setup = GameSetup::with_ai_gods(seed, opts.size, opts.size, seats.len() - 1);
+        let mut world = World::from_setup_with_species(&setup, seats);
+        // Births and deaths per species, counted as people come and go.
+        let mut born = vec![0u64; SPECIES.len()];
+        let mut died = vec![0u64; SPECIES.len()];
+        let mut alive: Vec<(u32, SpeciesId)> = world.villagers.iter().map(|v| (v.id, v.species)).collect();
+        for _ in 0..opts.ticks {
+            world.step(&[]);
+            let now: Vec<(u32, SpeciesId)> = world.villagers.iter().map(|v| (v.id, v.species)).collect();
+            // Both lists are in id order: births append, deaths remove.
+            let (mut i, mut j) = (0, 0);
+            while i < alive.len() || j < now.len() {
+                match (alive.get(i), now.get(j)) {
+                    (Some(a), Some(b)) if a.0 == b.0 => (i, j) = (i + 1, j + 1),
+                    (Some(a), Some(b)) if a.0 < b.0 => {
+                        died[a.1 .0 as usize] += 1;
+                        i += 1;
+                    }
+                    (Some(a), None) => {
+                        died[a.1 .0 as usize] += 1;
+                        i += 1;
+                    }
+                    (_, Some(b)) => {
+                        born[b.1 .0 as usize] += 1;
+                        j += 1;
+                    }
+                    (None, None) => break,
+                }
+            }
+            alive = now;
+        }
+        let mut played = vec![false; SPECIES.len()];
+        for s in seats {
+            played[s.0 as usize] = true;
+        }
+        for (s, t) in tally.iter_mut().enumerate() {
+            if !played[s] {
+                continue;
+            }
+            let ours = || world.tribes.iter().filter(|t| t.species.0 as usize == s);
+            t.games += 1;
+            t.people += world.villagers.iter().filter(|v| v.species.0 as usize == s).count() as u64;
+            t.food += ours().map(|t| t.stockpile.food as u64).sum::<u64>();
+            t.regions += ours().map(|t| t.settlements.len() as u64).sum::<u64>();
+            t.births += born[s];
+            t.deaths += died[s];
+        }
+    }
+}
+
+fn print_trial(title: &str, tally: &[SpeciesTally]) {
+    println!("{title}");
+    println!(
+        "  {:<8} {:>7} {:>7} {:>7} {:>9} {:>8} {:>9}",
+        "species", "people", "births", "deaths", "food/pp", "regions", "vs Human"
+    );
+    let human = tally[0].people.max(1) * 1_000 / tally[0].games.max(1);
+    for (s, t) in tally.iter().enumerate() {
+        if t.games == 0 {
+            continue;
+        }
+        let g = t.games;
+        let per_game = t.people * 1_000 / g;
+        println!(
+            "  {:<8} {:>7} {:>7} {:>7} {:>9} {:>8} {:>8}%",
+            SPECIES[s].name,
+            t.people / g,
+            t.births / g,
+            t.deaths / g,
+            t.food / t.people.max(1),
+            t.regions / g,
+            per_game * 100 / human.max(1)
+        );
+    }
+}
+
+/// Each species alone (two tribes of it), then each pair side by side.
+fn species_trial(opts: &Options) {
+    println!(
+        "sim version {SIM_VERSION}, species trial: {} seed(s) from {}, {}x{} map, {} ticks, no input",
+        opts.seeds, opts.seed, opts.size, opts.size, opts.ticks
+    );
+    let n = SPECIES.len() as u8;
+    let mut alone = vec![SpeciesTally::default(); SPECIES.len()];
+    for s in 0..n {
+        trial(opts, &[SpeciesId(s), SpeciesId(s)], &mut alone);
+    }
+    print_trial("alone (two tribes of one species), per game:", &alone);
+    for a in 0..n {
+        for b in a + 1..n {
+            let mut pair = vec![SpeciesTally::default(); SPECIES.len()];
+            trial(opts, &[SpeciesId(a), SpeciesId(b)], &mut pair);
+            let title = format!(
+                "{} and {} side by side, per game:",
+                SPECIES[a as usize].name, SPECIES[b as usize].name
+            );
+            print_trial(&title, &pair);
         }
     }
 }
@@ -548,6 +679,8 @@ fn parse_args() -> Options {
         show_people: false,
         bench: false,
         budget_us: DEFAULT_BUDGET_US,
+        species_trial: false,
+        seeds: 8,
     };
     let mut sized = false;
     let mut ticked = false;
@@ -571,6 +704,8 @@ fn parse_args() -> Options {
             }
             "--bench" => opts.bench = true,
             "--budget-us" => opts.budget_us = number(),
+            "--species-trial" => opts.species_trial = true,
+            "--seeds" => opts.seeds = number().max(1),
             "--scripted" => opts.scripted = true,
             "--map" => opts.show_map = true,
             "--regions" => opts.show_regions = true,
@@ -580,6 +715,10 @@ fn parse_args() -> Options {
             "--replay" => opts.replay = Some(args.next().unwrap_or_else(|| usage())),
             _ => usage(),
         }
+    }
+    // A species trial runs long enough for several generations.
+    if opts.species_trial && !ticked {
+        opts.ticks = 20_000;
     }
     // The benchmark defaults to the largest match: 512x512, 32 gods.
     if opts.bench {
@@ -605,7 +744,8 @@ fn usage() -> ! {
     eprintln!(
         "usage: theomachy-headless [--seed N] [--ticks N] [--size N] [--ai-gods N] [--scripted] [--record FILE] [--map] [--regions] [--tribes] [--people]\n       \
          theomachy-headless --replay FILE [--map] [--regions] [--tribes] [--people]\n       \
-         theomachy-headless --bench [--seed N] [--ticks N] [--size N] [--ai-gods N] [--budget-us N]"
+         theomachy-headless --bench [--seed N] [--ticks N] [--size N] [--ai-gods N] [--budget-us N]\n       \
+         theomachy-headless --species-trial [--seed N] [--ticks N] [--size N] [--seeds N]"
     );
     std::process::exit(2);
 }

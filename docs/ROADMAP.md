@@ -133,6 +133,19 @@ system is built and balanced with AI gods using it from the start.
 | **0.5.7** | Unity (ABI 6): `TheoPerson` and `theo_sim_person_near`/`theo_sim_person` for a person card (Shift+click: traits now vs born, innate and learned quirks, needs, task, faith), `TheoTribe` gains faith, loyalty, image, stores, last raid and dream, `TheoStats` gains conversions, breakaways, festivals, raids and dreams; HUD Person, Faith and World sections; dream picker (symbol + meaning, D sends at the cursor). | Done (Dec 18 2026: person card and faith/raid HUD checked in Unity) |
 | **0.5.8** | Check in the Unity 6.7 editor, and a 20,000-tick headless run over several seeds shows tribes growing and clashing with no player input. That meets the 0.5 "done when". Also the person card in its own closeable window and dreams sent with buttons (PR 17). | Done (Dec 18 2026: person window and dream sending work in Unity) |
 
+### 0.6 in micro versions
+
+Proposed (Dec 18 2026); 0.6.1 follows `docs/SPECIES.md`. The steps after
+0.6.2 are a sketch to agree before they start.
+
+| Micro | Scope | State |
+| --- | --- | --- |
+| **0.6.1** | Species biology v1 on Human and Sauran (`species.rs`): the table grouped into life, body, work and senses; per-species adult age (parents only), fertility, fixed-point metabolism (`Villager::hunger` in hundredths), starve-at, fatigue, carry, people per house, a walking-progress accumulator (`STEP_COST`), crowding-sickness resistance, sight (explore radius) and gathering speed per resource. Pareto and table-fingerprint tests. `headless --species-trial`. Save format 15, ABI unchanged. | In review |
+| **0.6.2** | The six new species as rows 2 to 7, placeholder tints in Unity, coarse terrain affinity, species per seat in `GameSetup`, `theo_species_info` in the ABI, balance pass in headless. | Not started |
+| **0.6.3** | Creature domains: each god chooses one, and cheap creature miracles. | Not started |
+| **0.6.4** | The first-believer opening: a god starts with only a domain and wins its first believer. | Not started |
+| **0.6.5** | Check in the Unity 6.7 editor. That meets the 0.6 "done when". | Not started |
+
 ### Before 0.5: a performance benchmark in CI
 
 0.5 puts real decision making into every tribe and person, so a
