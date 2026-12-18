@@ -65,6 +65,8 @@ pub enum Task {
     Explore = 5,
     /// Going to see whether a dream was true.
     CheckDream = 6,
+    /// Following a god's creature (see [`crate::domain`]).
+    FollowCreature = 7,
 }
 
 /// One thing a person could do next.
@@ -295,6 +297,7 @@ impl World {
             Task::Talk | Task::Visit => (Activity::Talking, TALK_TICKS),
             Task::Explore => (Activity::Idle, 0),
             Task::CheckDream => return self.check_dream(v),
+            Task::FollowCreature => return self.guide_arrived(v),
         };
         v.activity = activity;
         v.work_left = ticks;
@@ -412,6 +415,7 @@ mod tests {
             fatigue: 0,
             loneliness: 0,
             pray_urge: 0,
+            guide: None,
             god: crate::PlayerId(0),
             faith: 50,
         }

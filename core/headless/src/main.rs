@@ -45,7 +45,8 @@ use std::time::{Duration, Instant};
 use theomachy_sim::rng::Rng;
 use theomachy_sim::{Archetype, Quirk, Trait};
 use theomachy_sim::{
-    Command, GameSetup, PlayerId, Replay, Session, SpeciesId, Terrain, Tribe, World, SIM_VERSION, SPECIES,
+    Command, GameSetup, PlayerId, Replay, Session, SpeciesId, Terrain, Tribe, World, DOMAINS, SIM_VERSION,
+    SPECIES,
 };
 
 /// How hearths are marked on the `--map`, by tribe id.
@@ -162,6 +163,21 @@ fn issue_scripted_commands(session: &mut Session, rng: &mut Rng) {
         if rng.chance(1, 3) {
             let (x, y) = (rng.below(w) as i32, rng.below(h) as i32);
             session.submit(god, Command::Omen { x, y });
+        }
+        // Each god chooses its creature domain at the start (a second choice
+        // later is refused), then now and then sends a creature to lead one
+        // of its believers to a place near them.
+        if session.world().tick == 0 || rng.chance(1, 20) {
+            session.submit(god, Command::ChooseDomain { domain: i % DOMAINS.len() as u8 });
+        }
+        if rng.chance(1, 2) {
+            let world = session.world();
+            let believers: Vec<_> = world.villagers.iter().filter(|v| v.god == god).collect();
+            if !believers.is_empty() {
+                let v = believers[rng.below(believers.len() as u32) as usize];
+                let (x, y) = (v.x + rng.below(13) as i32 - 6, v.y + rng.below(13) as i32 - 6);
+                session.submit(god, Command::Guide { person: v.id, x, y });
+            }
         }
         // A dream to one of its believers about somewhere near their home,
         // now and then: some true, some false, some about the sea (refused).

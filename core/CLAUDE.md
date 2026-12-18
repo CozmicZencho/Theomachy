@@ -51,6 +51,9 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
   - `dreams.rs`: dream omens: `Symbol`, `Meaning`, `Dream` (per tribe,
     with its `Outcome`), who believes and who goes to check, and what a
     true or false dream does. `Tribe::image` is how a tribe pictures its god.
+  - `domain.rs`: creature domains (`DomainId`, the `DOMAINS` table), a
+    god's one-time choice, and guidance: a creature leads one person to
+    food if they choose to follow (`Villager::guide`, `Task::FollowCreature`).
   - `clock.rs`: turns wall time into ticks (pause and speed).
   - `rng.rs`: `Rng` (ChaCha8) and `hash2`, a stateless coordinate hash for generation.
   - `save.rs`: versioned saves of a `Session` (`THEO` magic, a `u16` format

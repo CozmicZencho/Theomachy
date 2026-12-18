@@ -265,6 +265,17 @@ namespace Theomachy.Simulation
             HasDreamPlace = false;
         }
 
+        /// <summary>
+        /// Sends a creature of the god's domain to lead the picked person to the
+        /// chosen place. The sim checks reach and cost; the person decides whether to follow.
+        /// </summary>
+        public void SendGuide()
+        {
+            if (Sim == null || SelectedPerson == 0 || !HasDreamPlace) return;
+            Sim.Guide(SelectedPerson, DreamX, DreamY);
+            HasDreamPlace = false;
+        }
+
         void HandleInput()
         {
             if (Input.GetKeyDown(KeyCode.Space)) TogglePause();

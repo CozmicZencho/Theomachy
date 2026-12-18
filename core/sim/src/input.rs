@@ -50,6 +50,14 @@ pub enum RejectReason {
     NoSuchPerson = 9,
     /// No such dream symbol or meaning.
     UnknownDream = 10,
+    /// The god has not chosen a creature domain yet.
+    NoDomain = 11,
+    /// The god already chose its domain, or there is no such domain.
+    DomainNotAllowed = 12,
+    /// The place is beyond the domain's reach from the person.
+    TooFar = 13,
+    /// That creature is not of the god's domain.
+    NotYourCreature = 14,
 }
 
 impl RejectReason {
@@ -65,6 +73,10 @@ impl RejectReason {
             RejectReason::NotEnoughFaith => "not enough faith",
             RejectReason::NoSuchPerson => "that person is gone",
             RejectReason::UnknownDream => "no such dream",
+            RejectReason::NoDomain => "choose a creature domain first",
+            RejectReason::DomainNotAllowed => "a god chooses its domain once",
+            RejectReason::TooFar => "too far for your creatures",
+            RejectReason::NotYourCreature => "that creature is not of your domain",
         }
     }
 }

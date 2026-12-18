@@ -74,6 +74,11 @@
   (D pans the camera): pick a symbol and meaning in the window, press
   "Choose place on map", left click a tile (that click doesn't bless),
   then "Send dream". The sim decides whether it is allowed and believed.
+- Creature domains (0.6.3, ABI 8): Faith and gods lists the domains from
+  `DomainTable` (`theo_domain_info`) as buttons until the god has chosen
+  one (once). The person window then offers "Send a creature to lead them
+  there", which uses the same chosen place as dreams
+  (`SimulationHost.SendGuide`). The person decides whether to follow.
 - The HUD side panel (`SimHud.cs`) collapses to one bar with its ▲/▼
   button or Tab, and each section (World, Faith and gods, Tribes, Region, Controls) folds on its own; the open state is a `PlayerPrefs` display
   preference. It reports its screen rect to `SimulationHost.UiRect`, so
