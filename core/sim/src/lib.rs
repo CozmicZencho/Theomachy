@@ -42,7 +42,7 @@ pub use replay::{Replay, ReplayError, ReplayReport};
 pub use rng::Rng;
 pub use save::{LoadError, SAVE_FORMAT_VERSION};
 pub use session::Session;
-pub use species::{SpeciesId, SpeciesTraits, SPECIES};
+pub use species::{pct, per_beat, Body, Life, Senses, SpeciesId, SpeciesTraits, Work, SPECIES};
 pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId};
 
 /// The rules version. Two builds with the same `SIM_VERSION` turn the same
@@ -53,24 +53,33 @@ pub use tribe::{crowding_percent, Omen, Settlement, Temperament, Tribe, TribeId}
 /// shape: a new rule, a retuned constant, a bug fix that alters outcomes.
 /// The golden replay test fails when behaviour changes, as a reminder; then
 /// bump this and re-record the golden replay (see `core/replays/README.md`).
-pub const SIM_VERSION: u32 = 14;
+pub const SIM_VERSION: u32 = 15;
 
 use serde::{Deserialize, Serialize};
 
-/// Ticks between villager steps from one tile to the next.
+/// Ticks between steps from one tile to the next at speed 100.
 pub const MOVE_TICKS: u8 = 3;
+/// Walking progress one step takes: a person gains their species' speed
+/// (100 for a Human) each tick, so a Human steps every [`MOVE_TICKS`].
+pub const STEP_COST: u16 = MOVE_TICKS as u16 * 100;
 /// Ticks spent working a tile before carrying a load home.
 pub const GATHER_TICKS: u16 = 12;
-/// Most a villager carries per trip.
+/// Most a villager carries per trip, at carry 100.
 pub const CARRY_CAPACITY: u16 = 5;
-/// Hunger at which a villager eats one food from the stockpile.
+/// `Villager::hunger` is fixed-point: this many parts make one unit, so a
+/// species' metabolism percent is added exactly every tick.
+pub const HUNGER_SCALE: u32 = 100;
+/// Hunger (in whole units) at which a villager eats one food from the
+/// stockpile.
 pub const EAT_AT_HUNGER: u16 = 150;
-/// Hunger at which a villager starves.
+/// Hunger (in whole units) at which a villager starves, at starve-at 100.
 pub const STARVE_AT_HUNGER: u16 = 600;
 /// How often the village checks whether it can grow.
 pub const GROWTH_INTERVAL: u64 = 40;
 /// Starting housing, and housing added per house.
 pub const START_HOUSING: u32 = 8;
+/// Housing per house for display and defaults; each species' own number is
+/// `Body::per_house`.
 pub const HOUSE_CAPACITY: u32 = 4;
 pub const HOUSE_WOOD_COST: u32 = 20;
 pub const HOUSE_STONE_COST: u32 = 10;
@@ -102,7 +111,8 @@ pub const SETTLE_WHIM: u32 = 60;
 /// `beat % CROWDED_WORK_BEAT >= L`, so level 1 works 4 beats in 5.
 pub const CROWDED_WORK_BEAT: u64 = 5;
 /// Overpopulation: every growth check, each person at crowding level L dies
-/// of sickness with chance L in this.
+/// of sickness with chance L in this (scaled by their species' sickness
+/// resistance).
 pub const SICKNESS_ODDS: u32 = 400;
 /// Faith: what divine powers cost. A god starts with some, and its
 /// believers' prayers add more every interval.
@@ -119,15 +129,9 @@ pub const OMEN_TICKS: u64 = 3_000;
 pub const BLESS_RADIUS: i32 = 2;
 /// People within this many tiles of a blessing see it happen.
 pub const MIRACLE_SIGHT: i32 = 6;
-/// Hunger at which a person is scarred by famine (three quarters of the way
-/// to starving).
-pub const FAMINE_HUNGER: u16 = 450;
 /// A person who lived through sickness in their settlement takes it to
 /// heart with chance 1 in this.
 pub const PLAGUE_MARK_ODDS: u32 = 3;
-/// Parents must be at least this many percent of their species' shortest
-/// lifespan old (when the settlement has two such adults).
-pub const ADULT_AGE_PERCENT: u32 = 15;
 
 /// What a god wants to do. It reaches the world wrapped in an [`Input`] that
 /// says who sent it and for which tick; the world validates it first.
@@ -182,9 +186,11 @@ pub struct Villager {
     pub carrying: Option<(Resource, u16)>,
     /// Remaining steps, next step last.
     pub path: Vec<(i32, i32)>,
-    pub move_cooldown: u8,
+    /// Progress toward the next step; a step costs [`STEP_COST`].
+    pub move_progress: u16,
     pub work_left: u16,
-    pub hunger: u16,
+    /// Fixed-point hunger: [`HUNGER_SCALE`] parts per unit.
+    pub hunger: u32,
     pub age: u32,
     pub lifespan: u32,
     /// What this person is like: traits and quirks, inherited, rare and
@@ -230,7 +236,7 @@ impl Villager {
         if self.next_tile() == (self.x, self.y) {
             0
         } else {
-            (MOVE_TICKS - self.move_cooldown) as u32 * 1000 / MOVE_TICKS as u32
+            (self.move_progress as u32 * 1000 / STEP_COST as u32).min(999)
         }
     }
 }
@@ -326,6 +332,16 @@ impl World {
     }
 
     pub fn from_setup(setup: &GameSetup) -> Self {
+        let all: Vec<SpeciesId> = (0..SPECIES.len() as u8).map(SpeciesId).collect();
+        Self::from_setup_with_species(setup, &all)
+    }
+
+    /// Like [`World::from_setup`], but starting tribe `i` is of species
+    /// `species[i % species.len()]` (all species in turn if empty). For
+    /// headless species trials; a per-seat choice in `GameSetup` comes in
+    /// 0.6.2.
+    pub fn from_setup_with_species(setup: &GameSetup, species: &[SpeciesId]) -> Self {
+        let species = if species.is_empty() { &[SpeciesId::HUMAN][..] } else { species };
         let seed = setup.seed;
         let map = Map::generate(seed, setup.width, setup.height);
         let players: Vec<Player> = (0u8..)
@@ -352,7 +368,7 @@ impl World {
             rng: Rng::new(seed),
             next_villager_id: 1,
         };
-        // One tribe per god, as long as the map has room. Species alternate,
+        // One tribe per god, as long as the map has room. Species take turns,
         // so neighbouring seats differ.
         for (i, region) in starts.into_iter().enumerate() {
             let id = TribeId(i as u32);
@@ -365,7 +381,7 @@ impl World {
             world.tribes.push(Tribe {
                 id,
                 patron: PlayerId(i as u8),
-                species: SpeciesId((i % SPECIES.len()) as u8),
+                species: species[i % species.len()],
                 settlements: vec![Settlement { region, hearth, founded: 0 }],
                 stockpile: Stockpile { food: 30, wood: 0, stone: 0 },
                 housing: START_HOUSING,
@@ -633,8 +649,8 @@ impl World {
             Origin::Child(a, _) => self.villagers[a].species,
             _ => self.tribes[tribe.0 as usize].species,
         };
-        let traits = species.traits();
-        let mut lifespan = traits.min_lifespan + self.rng.below(traits.lifespan_spread);
+        let life = species.traits().life;
+        let mut lifespan = life.min_lifespan + self.rng.below(life.lifespan_spread);
         let patron = self.tribes[tribe.0 as usize].patron;
         let culture = self.tribes[tribe.0 as usize].culture;
         let (personality, parents, god, faith) = match origin {
@@ -674,9 +690,9 @@ impl World {
             job: Resource::Food,
             carrying: None,
             path: Vec::new(),
-            move_cooldown: 0,
+            move_progress: 0,
             work_left: 0,
-            hunger: self.rng.below(EAT_AT_HUNGER as u32) as u16,
+            hunger: self.rng.below(EAT_AT_HUNGER as u32) * HUNGER_SCALE,
             age: 0,
             lifespan,
             personality,
@@ -702,20 +718,23 @@ impl World {
         // Overpopulation: crowded people go hungry sooner and work slower.
         let crowding = census.crowding.get(v.home.0 as usize).copied().unwrap_or(0) as u64;
         let beat = self.tick.wrapping_add(v.id as u64);
+        let body = v.species.traits().body;
         v.age += 1;
-        v.hunger = v.hunger.saturating_add(1);
+        v.hunger = v.hunger.saturating_add(body.metabolism);
         if crowding > 0 && beat % (4 - crowding) == 0 {
-            v.hunger = v.hunger.saturating_add(1);
+            v.hunger = v.hunger.saturating_add(body.metabolism);
         }
         let stockpile = &mut self.tribes[v.tribe.0 as usize].stockpile;
-        if v.hunger >= EAT_AT_HUNGER && stockpile.food > 0 {
+        if v.hunger >= EAT_AT_HUNGER as u32 * HUNGER_SCALE && stockpile.food > 0 {
             stockpile.food -= 1;
             v.hunger = 0;
         }
-        if v.hunger >= FAMINE_HUNGER {
+        // Scarred by famine three quarters of the way to starving.
+        let starve_at = pct(STARVE_AT_HUNGER as u32, body.starve_at) * HUNGER_SCALE;
+        if v.hunger >= starve_at / 4 * 3 {
             v.personality.learn(Quirk::FamineScarred);
         }
-        if v.hunger >= STARVE_AT_HUNGER || v.age >= v.lifespan {
+        if v.hunger >= starve_at || v.age >= v.lifespan {
             return false;
         }
 
@@ -724,14 +743,14 @@ impl World {
             Activity::Idle => self.think(v, census),
             Activity::Resting | Activity::Praying | Activity::Talking => self.keep_busy(v),
             Activity::Walking | Activity::Returning => {
-                if v.move_cooldown > 0 {
-                    v.move_cooldown -= 1;
-                }
-                if v.move_cooldown == 0 {
+                v.move_progress = v.move_progress.saturating_add(body.speed.min(STEP_COST as u32) as u16);
+                if v.move_progress >= STEP_COST {
                     if let Some((nx, ny)) = v.path.pop() {
                         v.x = nx;
                         v.y = ny;
-                        v.move_cooldown = MOVE_TICKS;
+                        v.move_progress -= STEP_COST;
+                    } else {
+                        v.move_progress = 0;
                     }
                     if v.path.is_empty() {
                         self.arrive(v);
@@ -756,7 +775,8 @@ impl World {
         match v.activity {
             Activity::Walking if v.task == Task::Gather => {
                 v.activity = Activity::Gathering;
-                v.work_left = gather_ticks(&v.personality);
+                let r = self.map.get(v.x, v.y).and_then(|t| t.terrain.resource()).unwrap_or(v.job);
+                v.work_left = gather_ticks(&v.personality, v.species, r);
             }
             Activity::Walking => self.arrive_for(v),
             Activity::Returning => {
@@ -778,7 +798,8 @@ impl World {
         let taken = match self.map.get_mut(v.x, v.y) {
             Some(tile) if tile.amount > 0 => {
                 let resource = tile.terrain.resource();
-                let n = tile.amount.min(CARRY_CAPACITY);
+                let load = pct(CARRY_CAPACITY as u32, v.species.traits().body.carry).max(1) as u16;
+                let n = tile.amount.min(load);
                 tile.amount -= n;
                 let depleted = tile.amount == 0;
                 resource.map(|r| (r, n, depleted, tile.terrain))
@@ -801,7 +822,7 @@ impl World {
             Some(path) => {
                 v.path = path;
                 v.activity = Activity::Returning;
-                v.move_cooldown = MOVE_TICKS;
+                v.move_progress = 0;
             }
             None => v.activity = Activity::Idle, // stranded; drop the load
         }
@@ -831,7 +852,7 @@ impl World {
                 if let Some((wood, stone)) = house_cost(tribe.stockpile) {
                     tribe.stockpile.wood -= wood;
                     tribe.stockpile.stone -= stone;
-                    tribe.housing += HOUSE_CAPACITY;
+                    tribe.housing += tribe.species.traits().body.per_house;
                     self.stats.houses += 1;
                 }
             }
@@ -839,10 +860,15 @@ impl World {
             let tribe = &mut self.tribes[t];
             // A child in a crowded place costs more to raise.
             let crowding = census.crowding[home.region.0 as usize] as u32;
-            let cost = tribe.species.traits().birth_food_cost * (1 + crowding);
+            let life = tribe.species.traits().life;
+            let cost = life.birth_food_cost * (1 + crowding);
             let reserve = population * 2;
             // It takes two: a tribe of one has no children.
             if population >= 2 && population < tribe.housing && tribe.stockpile.food >= cost + reserve {
+                // Less fertile peoples don't conceive every time they could.
+                if life.fertility < 100 && !self.rng.chance(life.fertility, 100) {
+                    continue;
+                }
                 let Some((a, b)) = self.choose_parents(TribeId(t as u32), home.region) else { continue };
                 self.tribes[t].stockpile.food -= cost;
                 self.spawn_villager(TribeId(t as u32), home.region, home.hearth, Origin::Child(a, b));
@@ -853,7 +879,7 @@ impl World {
     /// Two parents for a child born at `region`: adults living there if
     /// there are two, else any two of the tribe, picked at random.
     fn choose_parents(&mut self, tribe: TribeId, region: RegionId) -> Option<(usize, usize)> {
-        let adult = |v: &Villager| v.age >= v.species.traits().min_lifespan * ADULT_AGE_PERCENT / 100;
+        let adult = |v: &Villager| v.age >= v.species.traits().life.adult_age;
         let mut pool: Vec<usize> = (0..self.villagers.len())
             .filter(|&i| {
                 let v = &self.villagers[i];
@@ -894,7 +920,7 @@ impl World {
 
     /// Sickness spreads where people are packed: each person living in a
     /// region at crowding level L falls sick and dies with chance
-    /// L in [`SICKNESS_ODDS`].
+    /// L in [`SICKNESS_ODDS`], scaled by their species' resistance.
     fn crowding_sickness(&mut self) {
         let census = self.census();
         if census.crowding.iter().all(|&c| c == 0) {
@@ -905,7 +931,8 @@ impl World {
         let rng = &mut self.rng;
         self.villagers.retain(|v| {
             let level = census.crowding.get(v.home.0 as usize).copied().unwrap_or(0) as u32;
-            let sick = level > 0 && rng.chance(level, SICKNESS_ODDS);
+            let odds = pct(SICKNESS_ODDS, v.species.traits().body.sickness_resist).max(1);
+            let sick = level > 0 && rng.chance(level, odds);
             if sick {
                 dead.push(v.id);
                 struck[v.home.0 as usize] = true;
@@ -986,9 +1013,9 @@ impl World {
             h.u32(v.job as u32);
             h.u32(v.carrying.map_or(0, |(r, n)| (r as u32 + 1) << 16 | n as u32));
             h.u32(v.path.len() as u32);
-            h.u32(v.move_cooldown as u32);
+            h.u32(v.move_progress as u32);
             h.u32(v.work_left as u32);
-            h.u32(v.hunger as u32);
+            h.u32(v.hunger);
             h.u32(v.age);
             h.u32(v.lifespan);
             for (t, n) in v.personality.traits.into_iter().zip(v.personality.nature) {
@@ -1083,11 +1110,13 @@ impl World {
     }
 }
 
-/// How long a person works a tile: [`GATHER_TICKS`] for a person of
+/// How long a person works a tile for `r`: [`GATHER_TICKS`] for a Human of
 /// middling diligence (50), from half that for the most diligent to half
-/// again for the laziest, and a third less for the tireless.
-pub fn gather_ticks(p: &Personality) -> u16 {
-    let mut ticks = GATHER_TICKS as u32 * (150 - p.get(Trait::Diligence)) / 100;
+/// again for the laziest, a third less for the tireless, and divided by
+/// their species' gathering speed for that resource.
+pub fn gather_ticks(p: &Personality, species: SpeciesId, r: Resource) -> u16 {
+    let speed = species.traits().work.gather[r as usize].max(1);
+    let mut ticks = GATHER_TICKS as u32 * (150 - p.get(Trait::Diligence)) / speed;
     if p.has(Quirk::Tireless) {
         ticks = ticks * 2 / 3;
     }
@@ -1480,7 +1509,7 @@ mod tests {
             }
         }
         let total = |w: &World| -> u32 {
-            w.villagers.iter().filter(|v| v.id <= STARTING_VILLAGERS).map(|v| v.hunger as u32).sum()
+            w.villagers.iter().filter(|v| v.id <= STARTING_VILLAGERS).map(|v| v.hunger).sum()
         };
         assert!(total(&packed) > total(&calm));
     }
@@ -1556,16 +1585,58 @@ mod tests {
         assert!(talks[1] > talks[0] * 3 + 10, "talks {talks:?}");
     }
 
+    const H: SpeciesId = SpeciesId::HUMAN;
+    const F: Resource = Resource::Food;
+
+    #[test]
+    fn species_gather_at_their_own_speed() {
+        let p = Personality { traits: [50; 8], ..Default::default() };
+        // Saurans forage faster than Humans and fell trees slower.
+        assert!(gather_ticks(&p, SpeciesId::SAURAN, Resource::Food) < gather_ticks(&p, H, Resource::Food));
+        assert!(gather_ticks(&p, SpeciesId::SAURAN, Resource::Wood) > gather_ticks(&p, H, Resource::Wood));
+    }
+
+    #[test]
+    fn saurans_outlast_humans_without_food() {
+        // Same founders, no food: Saurans (low metabolism, high starve-at)
+        // must all live longer than the Humans.
+        let mut w = World::new(5, 64, 64);
+        let capital = w.tribes[0].capital().unwrap().clone();
+        w.tribes[0].species = SpeciesId::SAURAN;
+        for _ in 0..5 {
+            w.spawn_villager(TribeId(0), capital.region, capital.hearth, Origin::Founder);
+        }
+        for v in &mut w.villagers {
+            v.hunger = 0;
+            v.lifespan = u32::MAX;
+        }
+        let mut last_human = 0;
+        let mut first_sauran = None;
+        for t in 0..2_000 {
+            w.tribes[0].stockpile.food = 0;
+            w.step(&[]);
+            let alive = |s: SpeciesId| w.villagers.iter().any(|v| v.species == s);
+            let all = |s: SpeciesId| w.villagers.iter().filter(|v| v.species == s).count() == 5;
+            if alive(H) {
+                last_human = t;
+            }
+            if first_sauran.is_none() && !all(SpeciesId::SAURAN) {
+                first_sauran = Some(t);
+            }
+        }
+        assert!(first_sauran.unwrap_or(u32::MAX) > last_human, "{first_sauran:?} vs {last_human}");
+    }
+
     #[test]
     fn diligent_people_work_faster() {
         let mut lazy = Personality { traits: [50; 8], ..Default::default() };
         lazy.traits[Trait::Diligence as usize] = 0;
         let mut keen = lazy;
         keen.traits[Trait::Diligence as usize] = 100;
-        assert_eq!(gather_ticks(&Personality { traits: [50; 8], ..Default::default() }), GATHER_TICKS);
-        assert!(gather_ticks(&keen) < GATHER_TICKS && GATHER_TICKS < gather_ticks(&lazy));
+        assert_eq!(gather_ticks(&Personality { traits: [50; 8], ..Default::default() }, H, F), GATHER_TICKS);
+        assert!(gather_ticks(&keen, H, F) < GATHER_TICKS && GATHER_TICKS < gather_ticks(&lazy, H, F));
         keen.quirks = Quirk::Tireless.bit();
-        assert!(gather_ticks(&keen) < GATHER_TICKS / 2);
+        assert!(gather_ticks(&keen, H, F) < GATHER_TICKS / 2);
     }
 
     #[test]

@@ -707,7 +707,7 @@ pub extern "C" fn theo_sim_person(handle: *const TheoSim, id: u32, out: *mut The
         age: v.age,
         lifespan: v.lifespan,
         parents: v.parents,
-        hunger: v.hunger,
+        hunger: (v.hunger / theomachy_sim::HUNGER_SCALE).min(u16::MAX as u32) as u16,
         fatigue: v.fatigue,
         loneliness: v.loneliness,
         pray_urge: v.pray_urge,

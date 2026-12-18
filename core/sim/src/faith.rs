@@ -153,7 +153,8 @@ impl World {
         for v in &mut self.villagers {
             let tribe = &self.tribes[v.tribe.0 as usize];
             let crowding = census.crowding.get(v.home.0 as usize).copied().unwrap_or(0);
-            let starving = v.hunger >= crate::EAT_AT_HUNGER && tribe.stockpile.food == 0;
+            let starving =
+                v.hunger >= crate::EAT_AT_HUNGER as u32 * crate::HUNGER_SCALE && tribe.stockpile.food == 0;
             let steady = if v.personality.has(Quirk::IronWilled) { 3 } else { 1 };
             // Left alone, faith settles where a person's piety puts it:
             // prayer, miracles and fellow believers lift it above, silence

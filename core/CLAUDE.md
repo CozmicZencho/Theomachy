@@ -17,8 +17,11 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
     input delay, replay recording, recent rejections.
   - `replay.rs`: replay files (`THRP` magic, format version, `SIM_VERSION`,
     then postcard) and playback with hash checkpoints every 100 ticks.
-  - `species.rs`: `SpeciesId` and the `SPECIES` trait table. Species
-    differences live here as integers; Unity only maps ids to models.
+  - `species.rs`: `SpeciesId` and the `SPECIES` trait table (`Life`,
+    `Body`, `Work`, `Senses`; percents against Human's 100). Species
+    differences live here as integers; Unity only maps ids to models. A row
+    change fails the fingerprint test: bump `SIM_VERSION`, re-record the
+    golden replay, update `SPECIES_FINGERPRINT`.
   - `map.rs`: tiles, island generation from integer value noise (each tile a
     pure function of seed, coordinates and map size), island labels, and BFS
     pathfinding.
@@ -59,6 +62,7 @@ floats, no unseeded randomness, and no hash-map iteration in `sim`.
   ASCII map, records replays (`--record`, with `--scripted` inputs from
   `--ai-gods` seats) and checks them (`--replay`). `--bench` is the
   performance budget CI enforces (512x512, 32 gods, 6 ms/tick).
+  `--species-trial` compares species alone and in pairs (a tool, not a gate).
 
 ## Conventions
 

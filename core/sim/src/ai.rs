@@ -17,7 +17,7 @@
 use crate::map::Resource;
 use crate::personality::{Quirk, Trait};
 use crate::rng::mix;
-use crate::{Activity, Census, RegionId, Villager, World, HOUSE_STONE_COST, HOUSE_WOOD_COST, MOVE_TICKS};
+use crate::{Activity, Census, RegionId, Villager, World, HOUSE_STONE_COST, HOUSE_WOOD_COST};
 use serde::{Deserialize, Serialize};
 
 /// An idle person thinks once every this many ticks (on their own beat).
@@ -41,8 +41,6 @@ pub const TALK_TICKS: u16 = 30;
 pub const TALK_ROUND: u64 = 10;
 /// Loneliness a conversation takes away, for each side.
 pub const TALK_RELIEF: u16 = 400;
-/// How far an explorer wanders, in tiles each way.
-pub const EXPLORE_RADIUS: i32 = 8;
 /// Largest random whim added to each score.
 pub const WHIM: u32 = 60;
 
@@ -253,7 +251,7 @@ impl World {
                 (Task::Visit, there.and_then(|h| self.map.find_path((v.x, v.y), |x, y, _| (x, y) == h)))
             }
             Choice::Explore => {
-                let r = EXPLORE_RADIUS;
+                let r = v.species.traits().senses.sight as i32;
                 let dx = self.rng.below(2 * r as u32 + 1) as i32 - r;
                 let dy = self.rng.below(2 * r as u32 + 1) as i32 - r;
                 let goal = (v.x + dx, v.y + dy);
@@ -264,7 +262,7 @@ impl World {
         v.task = task;
         v.path = path;
         v.activity = Activity::Walking;
-        v.move_cooldown = MOVE_TICKS;
+        v.move_progress = 0;
         if v.path.is_empty() {
             self.arrive(v); // already there
         }
@@ -322,11 +320,15 @@ impl World {
     /// loneliness by sociability, the urge to pray by piety.
     pub(crate) fn grow_needs(&self, v: &mut Villager) {
         let beat = (self.tick.wrapping_add(v.id as u64 * 7) % 100) as u32;
-        match v.activity {
-            Activity::Gathering | Activity::Returning => v.fatigue = (v.fatigue + 1).min(NEED_MAX),
-            Activity::Walking if beat % 2 == 0 => v.fatigue = (v.fatigue + 1).min(NEED_MAX),
-            _ => {}
-        }
+        // Each species tires at its own rate, spread exactly over the beats;
+        // walking tires at half the rate of work.
+        let fatigue = v.species.traits().body.fatigue;
+        let gain = match v.activity {
+            Activity::Gathering | Activity::Returning => crate::per_beat(fatigue, beat as u64),
+            Activity::Walking => crate::per_beat(fatigue / 2, beat as u64),
+            _ => 0,
+        };
+        v.fatigue = (v.fatigue + gain as u16).min(NEED_MAX);
         if v.activity != Activity::Talking && beat < v.personality.get(Trait::Sociability) {
             v.loneliness = (v.loneliness + 1).min(NEED_MAX);
         }
@@ -400,7 +402,7 @@ mod tests {
             job: Resource::Food,
             carrying: None,
             path: Vec::new(),
-            move_cooldown: 0,
+            move_progress: 0,
             work_left: 0,
             hunger: 0,
             age: 0,

@@ -1,8 +1,9 @@
 # Species: biology design and plan
 
-Status: **proposal for review** (Dec 2026). Nothing here is built yet beyond
-what the "Today" section lists. Numbers are starting points to tune in
-headless, not final balance.
+Status: agreed design (Dec 2026). 0.6.1 builds the "now" columns for Human
+and Sauran (see the plan below); the "Today" section describes the state
+before it. Numbers are starting points to tune in headless, not final
+balance.
 
 Theomachy will have about eight foundational humanoid species, with regional
 variants and environmental adaptation later. This document covers what
@@ -312,13 +313,30 @@ change. Nothing below starts until this design is reviewed.
 | --- | --- |
 | **0.5.2 (PR 15, before merge)** | Move personality leanings from species to tribe culture. Done in PR 15. |
 | **0.5.4** | Children take their parents' species; parents must share a species. |
-| **0.6.1** | Species biology v1 on the two existing species: grouped table, adult age, fertility, fixed-point metabolism, starve-at, fatigue, carry and per-house, move accumulator, sickness resistance, sight, gather rates. Pareto and fingerprint tests. `headless --species-trial`. |
+| **0.6.1** | Species biology v1 on the two existing species: grouped table, adult age, fertility, fixed-point metabolism, starve-at, fatigue, carry and per-house, move accumulator, sickness resistance, sight, gather rates. Pareto and fingerprint tests. `headless --species-trial`. Built (see notes below). |
 | **0.6.2** | The six new species as table rows (ids 2 to 7) with placeholder tints in Unity, coarse terrain affinity for picking land, `GameSetup` choice of species per seat, `theo_species_info` in the ABI. Balance pass in headless. |
 | **0.8** | Climate, biomes, elevation and freshwater feed suitability; homelands from world gen; food kinds and diets; swimming, climbing and gliding movement costs. |
 | **0.10** | Shelter and building mitigation; housing types per body size. |
 | **0.11** | Technology mitigation: clothing, fire, irrigation, wells widen tolerance bands. |
 | **0.5.5 and 0.13** | Body size, strength, speed, endurance and senses feed raids, then war. |
 | **0.14 to 0.15** | Balance across all species with AI gods on the largest world; regional adaptation if there is room, otherwise 1.x. |
+
+Notes on 0.6.1 as built:
+
+- Adult age only gates who can be a parent. Founders and god-made people
+  start at age 0, so "children don't work or found settlements" waits until
+  people can start at an adult age.
+- Fertility above 100 counts as 100 until 0.6.2 decides what it means
+  (Vargari and Mirethi have 120 and 130).
+- Fatigue has no stored remainder: the gain is spread exactly over each
+  person's 100-tick beat (`per_beat`). Walking tires at half the work rate.
+- Gathering speed uses the resource of the tile actually worked.
+- No `Biology` cache yet: with no suitability there is nothing to adjust,
+  so per-tick code reads the static table row. The cache arrives with
+  suitability (0.8).
+- Trial (8 seeds, 64x64, 20,000 ticks): alone, Saurans end at 105% of
+  Human's population; side by side, 93%. Bench unchanged (0.70 ms/tick mean
+  against 0.68 on main, same machine).
 
 Decided (Dec 18): 0.6 is species and creature domains, and AI rival gods
 move to 0.7, so they are built and balanced with all eight species already
