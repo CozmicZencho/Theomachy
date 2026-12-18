@@ -100,7 +100,7 @@ become multiplayer later.
 | Right click | Create a villager |
 | F5 / F9 | Quicksave / quickload |
 | F6 | Save a replay |
-| R | Map view: terrain, regions, islands |
+| R | Map view: tribes, regions, islands, terrain |
 
 ## The first prototype
 
